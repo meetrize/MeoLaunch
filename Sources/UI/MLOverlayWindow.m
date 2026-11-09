@@ -340,11 +340,19 @@
     }
     NSFont *font = self.mlHostSearchField.font
         ?: [NSFont systemFontOfSize:16 weight:NSFontWeightMedium];
-    tv.font = font;
+    /* Avoid setFont: while IME marked text is active, and skip no-ops.
+     * setFont: mutates NSTextStorage → setNeedsLayout; doing that from a
+     * display-cycle hitTest/currentEditor path aborts (五笔 Shift 切英文). */
+    BOOL hasMarked = (tv.markedRange.length > 0);
+    if (!hasMarked && font && ![tv.font isEqual:font]) {
+        tv.font = font;
+    }
     tv.alignment = NSTextAlignmentCenter;
     tv.drawsBackground = NO;
     tv.backgroundColor = [NSColor clearColor];
-    tv.textColor = [NSColor whiteColor];
+    if (!hasMarked) {
+        tv.textColor = [NSColor whiteColor];
+    }
     tv.insertionPointColor = [NSColor whiteColor];
     tv.textContainerInset = NSZeroSize;
     tv.focusRingType = NSFocusRingTypeNone;
@@ -431,7 +439,13 @@
     self.mlInFieldEditorRequest = NO;
     if ([editor isKindOfClass:[NSTextView class]]) {
         self.mlOwnedFieldEditor = (NSTextView *)editor;
-        [self ml_restyleFieldEditor];
+        /* currentEditor / hitTest call fieldEditor:create=NO during display-cycle
+         * flush (tracking areas). Restyling there → setFont → setNeedsLayout →
+         * SIGABRT. Only restyle when AppKit is creating/installing the editor;
+         * cell setUpFieldEditorAttributes + beginEditing also style it. */
+        if (create) {
+            [self ml_restyleFieldEditor];
+        }
     }
     [MLGhostPanelProbe noteFieldEditorRequest:create object:object editor:editor];
     return editor;

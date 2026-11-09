@@ -1187,11 +1187,17 @@ static void MLLogMemory(NSString *tag, NSUInteger iconCount) {
     }
     NSTextView *tv = (NSTextView *)editor;
     NSFont *font = self.searchField.font ?: [NSFont systemFontOfSize:16 weight:NSFontWeightMedium];
-    tv.font = font;
+    /* Do not mutate text attributes while IME has marked text (五笔 etc.). */
+    BOOL hasMarked = (tv.markedRange.length > 0);
+    if (!hasMarked && font && ![tv.font isEqual:font]) {
+        tv.font = font;
+    }
     tv.alignment = NSTextAlignmentCenter;
     tv.drawsBackground = NO;
     tv.backgroundColor = [NSColor clearColor];
-    tv.textColor = [NSColor whiteColor];
+    if (!hasMarked) {
+        tv.textColor = [NSColor whiteColor];
+    }
     tv.insertionPointColor = [NSColor whiteColor];
     tv.textContainerInset = NSZeroSize;
     tv.focusRingType = NSFocusRingTypeNone;
@@ -1342,6 +1348,16 @@ static void MLLogMemory(NSString *tag, NSUInteger iconCount) {
     if (!self.window) {
         return;
     }
+    /* While the search field has IME marked text, never orderOut candidate /
+     * floating panels — Wubi/Pinyin candidate windows often include "Candidate"
+     * in the class name and killing them mid-composition (e.g. Shift→English)
+     * races AppKit text layout. Prefer firstResponder over currentEditor to
+     * avoid re-entering fieldEditor: during display-cycle hit testing. */
+    NSResponder *fr = self.window.firstResponder;
+    if ([fr isKindOfClass:[NSTextView class]] &&
+        ((NSTextView *)fr).markedRange.length > 0) {
+        return;
+    }
     NSRect searchInWindow = [self.searchField convertRect:self.searchField.bounds toView:nil];
     NSRect searchScreen = [self.window convertRectToScreen:searchInWindow];
     for (NSWindow *w in [NSApp windows]) {
@@ -1351,7 +1367,9 @@ static void MLLogMemory(NSString *tag, NSUInteger iconCount) {
         NSString *cls = NSStringFromClass(w.class);
         BOOL looksIME = [cls rangeOfString:@"IMK" options:NSCaseInsensitiveSearch].location != NSNotFound ||
                         [cls rangeOfString:@"TSM" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                        [cls rangeOfString:@"InputContext" options:NSCaseInsensitiveSearch].location != NSNotFound;
+                        [cls rangeOfString:@"InputContext" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                        [cls rangeOfString:@"InputMethod" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                        [cls rangeOfString:@"Candidate" options:NSCaseInsensitiveSearch].location != NSNotFound;
         if (looksIME) {
             continue;
         }
@@ -1359,8 +1377,7 @@ static void MLLogMemory(NSString *tag, NSUInteger iconCount) {
             [cls rangeOfString:@"Completion" options:NSCaseInsensitiveSearch].location != NSNotFound ||
             [cls rangeOfString:@"Prediction" options:NSCaseInsensitiveSearch].location != NSNotFound ||
             [cls rangeOfString:@"WritingTools" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-            [cls rangeOfString:@"AutoFill" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-            [cls rangeOfString:@"Candidate" options:NSCaseInsensitiveSearch].location != NSNotFound;
+            [cls rangeOfString:@"AutoFill" options:NSCaseInsensitiveSearch].location != NSNotFound;
         BOOL childOfOverlay = (w.parentWindow == self.window);
         /* Small rounded panel parked directly under the search field. */
         NSRect wf = w.frame;

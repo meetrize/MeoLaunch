@@ -267,11 +267,18 @@ static const CGFloat kMLSettingsButtonSize = 28.0;
             }
             if ([doc isKindOfClass:[NSTextView class]]) {
                 NSTextView *tv = (NSTextView *)doc;
-                tv.font = font;
+                /* Skip setFont/textColor while IME composition is marked —
+                 * mutating text storage from chrome fit can abort mid display cycle. */
+                BOOL hasMarked = (tv.markedRange.length > 0);
+                if (!hasMarked && font && ![tv.font isEqual:font]) {
+                    tv.font = font;
+                }
                 tv.alignment = NSTextAlignmentCenter;
                 tv.drawsBackground = NO;
                 tv.backgroundColor = [NSColor clearColor];
-                tv.textColor = [NSColor whiteColor];
+                if (!hasMarked) {
+                    tv.textColor = [NSColor whiteColor];
+                }
                 tv.insertionPointColor = [NSColor whiteColor];
                 tv.focusRingType = NSFocusRingTypeNone;
                 tv.textContainerInset = NSZeroSize;
@@ -281,11 +288,16 @@ static const CGFloat kMLSettingsButtonSize = 28.0;
 
     if (editorView && [editorView isKindOfClass:[NSTextView class]]) {
         NSTextView *tv = (NSTextView *)editorView;
-        tv.font = font;
+        BOOL hasMarked = (tv.markedRange.length > 0);
+        if (!hasMarked && font && ![tv.font isEqual:font]) {
+            tv.font = font;
+        }
         tv.alignment = NSTextAlignmentCenter;
         tv.drawsBackground = NO;
         tv.backgroundColor = [NSColor clearColor];
-        tv.textColor = [NSColor whiteColor];
+        if (!hasMarked) {
+            tv.textColor = [NSColor whiteColor];
+        }
         tv.insertionPointColor = [NSColor whiteColor];
         tv.focusRingType = NSFocusRingTypeNone;
         tv.textContainerInset = NSZeroSize;
