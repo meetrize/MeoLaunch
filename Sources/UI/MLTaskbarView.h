@@ -108,6 +108,18 @@ typedef NS_ENUM(NSInteger, MLTaskbarMenuAction) {
 - (void)taskbarViewDidClickSearchButton:(MLTaskbarView *)view;
 /** Rightmost Show Desktop toggle (soft-min all / restore). */
 - (void)taskbarViewDidClickShowDesktopButton:(MLTaskbarView *)view;
+/**
+ * Finder / file-manager drag hovered a chip: activate that app immediately
+ * (spring-load; not wait for mouse-up).
+ */
+- (void)taskbarView:(MLTaskbarView *)view didHoverFileDropAtIndex:(NSInteger)index;
+/**
+ * Finder / file-manager drop onto a chip: open the URLs with that app.
+ * `urls` are file/directory URLs from the drag pasteboard (may be empty).
+ */
+- (void)taskbarView:(MLTaskbarView *)view
+    didDropFileURLs:(NSArray<NSURL *> *)urls
+            atIndex:(NSInteger)index;
 @end
 
 @interface MLTaskbarView : NSView

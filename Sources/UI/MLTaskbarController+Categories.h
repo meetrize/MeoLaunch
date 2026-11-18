@@ -180,6 +180,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)toggleAudioMuteForItem:(MLTaskbarItem *)item;
 - (void)taskbarViewDidClickSearchButton:(MLTaskbarView *)view;
 - (void)taskbarViewDidClickShowDesktopButton:(MLTaskbarView *)view;
+- (void)taskbarView:(MLTaskbarView *)view didHoverFileDropAtIndex:(NSInteger)index;
+- (void)taskbarView:(MLTaskbarView *)view
+    didDropFileURLs:(NSArray<NSURL *> *)urls
+            atIndex:(NSInteger)index;
 - (void)syncShowDesktopButtonAppearance;
 - (void)clearShowDesktopSession;
 - (void)noteShowDesktopSessionRestoredWindowID:(CGWindowID)windowID;

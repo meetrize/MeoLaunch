@@ -783,6 +783,58 @@
     [self activateOrLaunchItem:view.items[(NSUInteger)index]];
 }
 
+/** File-drag hover on a chip → bring that app front immediately (never soft-min). */
+- (void)taskbarView:(MLTaskbarView *)view didHoverFileDropAtIndex:(NSInteger)index {
+    if (index < 0 || index >= (NSInteger)view.items.count) {
+        return;
+    }
+    MLTaskbarItem *item = view.items[(NSUInteger)index];
+    if (!item || item.path.length == 0) {
+        return;
+    }
+    [self raiseOnlyItem:item];
+}
+
+/**
+ * Drop files/dirs onto a chip: open with that app (activation already happened on hover).
+ */
+- (void)taskbarView:(MLTaskbarView *)view
+    didDropFileURLs:(NSArray<NSURL *> *)urls
+            atIndex:(NSInteger)index {
+    if (index < 0 || index >= (NSInteger)view.items.count) {
+        return;
+    }
+    MLTaskbarItem *item = view.items[(NSUInteger)index];
+    if (!item || item.path.length == 0) {
+        return;
+    }
+    if (urls.count == 0) {
+        /* No URLs — still ensure frontmost in case hover was skipped. */
+        [self raiseOnlyItem:item];
+        return;
+    }
+    NSURL *appURL = [NSURL fileURLWithPath:item.path isDirectory:YES];
+    if (!appURL) {
+        [self raiseOnlyItem:item];
+        return;
+    }
+    NSWorkspaceOpenConfiguration *cfg = [NSWorkspaceOpenConfiguration configuration];
+    cfg.activates = YES;
+    __weak typeof(self) weakSelf = self;
+    [[NSWorkspace sharedWorkspace] openURLs:urls
+                      withApplicationAtURL:appURL
+                             configuration:cfg
+                         completionHandler:^(__unused NSRunningApplication *app, NSError *error) {
+                             if (error) {
+                                 MLDebugLog(@"[Taskbar] file drop open failed for %@: %@",
+                                            item.path, error.localizedDescription ?: @"?");
+                             }
+                             dispatch_async(dispatch_get_main_queue(), ^{
+                                 [weakSelf raiseOnlyItem:item];
+                             });
+                         }];
+}
+
 - (void)taskbarView:(MLTaskbarView *)view didClickAudioBadgeAtIndex:(NSInteger)index {
     if (index < 0 || index >= (NSInteger)view.items.count) {
         return;

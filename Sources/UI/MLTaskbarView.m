@@ -34,6 +34,8 @@
 @property (nonatomic, assign) BOOL pendingShowDesktopButtonClick;
 @property (nonatomic, strong) NSTimer *busyAnimationTimer;
 @property (nonatomic, assign) CGFloat busyAnimationPhase;
+/** External file/dir drag highlight (-1 = none). */
+@property (nonatomic, assign) NSInteger fileDropHighlightIndex;
 @end
 
 @implementation MLTaskbarView
@@ -70,9 +72,12 @@
         _localDragZone = MLTaskbarChipZoneNone;
         _externalPreviewZone = MLTaskbarChipZoneNone;
         _externalInsertIndex = -1;
+        _fileDropHighlightIndex = -1;
         self.wantsLayer = YES;
         /* Manual wantsLayer defaults can skip drawRect on setNeedsDisplay. */
         self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
+        /* Accept Finder / file-manager drops onto chips (activate target app). */
+        [self registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];
     }
     return self;
 }
@@ -1148,12 +1153,18 @@
         BOOL pinnedOnly = [self isPinnedIconOnly:item];
         BOOL isActive = item.active && !pinnedOnly;
         BOOL dimmed = self.dragActive && i == self.dragSourceIndex;
+        BOOL fileDropTarget = (!dimmed && i == self.fileDropHighlightIndex);
 
         if (pinnedOnly) {
             NSRect iconRect = NSMakeRect(NSMinX(cell) + (NSWidth(cell) - self.iconSize) * 0.5,
                                          NSMinY(cell) + (NSHeight(cell) - self.iconSize) * 0.5,
                                          self.iconSize,
                                          self.iconSize);
+            if (fileDropTarget) {
+                NSRect halo = NSInsetRect(iconRect, -4.0, -4.0);
+                [[NSColor colorWithCalibratedRed:0.310 green:0.498 blue:0.910 alpha:0.28] setFill];
+                [[NSBezierPath bezierPathWithRoundedRect:halo xRadius:10.0 yRadius:10.0] fill];
+            }
             NSImage *icon = [self.iconCache cachedIconForPath:item.path];
             CGFloat frac = dimmed ? 0.25 : 1.0;
             if (icon) {
@@ -1169,6 +1180,14 @@
             }
             if (!dimmed) {
                 [self drawBusyOverlayForItem:item iconRect:iconRect];
+            }
+            if (fileDropTarget) {
+                [[NSColor colorWithCalibratedRed:0.310 green:0.498 blue:0.910 alpha:0.95] setStroke];
+                NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(iconRect, -2.0, -2.0)
+                                                                    xRadius:8.0
+                                                                    yRadius:8.0];
+                ring.lineWidth = 2.0;
+                [ring stroke];
             }
             continue;
         }
@@ -1239,6 +1258,17 @@
             } else {
                 [item.title drawInRect:titleRect withAttributes:baseAttrs];
             }
+        }
+
+        if (fileDropTarget) {
+            [[NSColor colorWithCalibratedRed:0.310 green:0.498 blue:0.910 alpha:0.18] setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:chip xRadius:8.0 yRadius:8.0] fill];
+            [[NSColor colorWithCalibratedRed:0.310 green:0.498 blue:0.910 alpha:0.95] setStroke];
+            NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(chip, 0.5, 0.5)
+                                                                xRadius:8.0
+                                                                yRadius:8.0];
+            ring.lineWidth = 2.0;
+            [ring stroke];
         }
     }
 }
@@ -1665,6 +1695,126 @@
     if ([self.delegate respondsToSelector:@selector(taskbarView:didSelectAction:atIndex:)]) {
         [self.delegate taskbarView:self didSelectAction:action atIndex:idx];
     }
+}
+
+#pragma mark - External file drop (NSDraggingDestination)
+
+- (BOOL)ml_pasteboardHasFileURLs:(NSPasteboard *)pb {
+    if (!pb) {
+        return NO;
+    }
+    NSArray *urls = [pb readObjectsForClasses:@[ [NSURL class] ]
+                                      options:@{ NSPasteboardURLReadingFileURLsOnlyKey : @YES }];
+    return urls.count > 0;
+}
+
+- (NSArray<NSURL *> *)ml_fileURLsFromPasteboard:(NSPasteboard *)pb {
+    if (!pb) {
+        return @[];
+    }
+    NSArray *urls = [pb readObjectsForClasses:@[ [NSURL class] ]
+                                      options:@{ NSPasteboardURLReadingFileURLsOnlyKey : @YES }];
+    if (urls.count == 0) {
+        return @[];
+    }
+    NSMutableArray<NSURL *> *out = [NSMutableArray arrayWithCapacity:urls.count];
+    for (id obj in urls) {
+        if (![obj isKindOfClass:[NSURL class]]) {
+            continue;
+        }
+        NSURL *u = (NSURL *)obj;
+        if (u.isFileURL) {
+            [out addObject:u];
+        }
+    }
+    return out;
+}
+
+- (void)ml_setFileDropHighlightIndex:(NSInteger)index {
+    if (self.fileDropHighlightIndex == index) {
+        return;
+    }
+    self.fileDropHighlightIndex = index;
+    [self setNeedsDisplay:YES];
+    /* Spring-load: highlight means activate now, not on mouse-up. */
+    if (index >= 0 &&
+        index < (NSInteger)self.items.count &&
+        [self.delegate respondsToSelector:@selector(taskbarView:didHoverFileDropAtIndex:)]) {
+        [self.delegate taskbarView:self didHoverFileDropAtIndex:index];
+    }
+}
+
+- (void)ml_clearFileDropHighlight {
+    [self ml_setFileDropHighlightIndex:-1];
+}
+
+- (NSDragOperation)ml_fileDropOperationForEvent:(id<NSDraggingInfo>)sender {
+    if (self.dragActive) {
+        return NSDragOperationNone;
+    }
+    NSPoint p = [self convertPoint:sender.draggingLocation fromView:nil];
+    if (!NSIsEmptyRect([self searchButtonRect]) && NSPointInRect(p, [self searchButtonRect])) {
+        return NSDragOperationNone;
+    }
+    if (!NSIsEmptyRect([self showDesktopButtonRect]) &&
+        NSPointInRect(p, [self showDesktopButtonRect])) {
+        return NSDragOperationNone;
+    }
+    if (![self ml_pasteboardHasFileURLs:sender.draggingPasteboard]) {
+        return NSDragOperationNone;
+    }
+    NSInteger idx = [self indexAtPoint:p];
+    if (idx < 0 || idx >= (NSInteger)self.items.count) {
+        [self ml_clearFileDropHighlight];
+        return NSDragOperationNone;
+    }
+    MLTaskbarItem *item = self.items[(NSUInteger)idx];
+    if (item.path.length == 0) {
+        [self ml_clearFileDropHighlight];
+        return NSDragOperationNone;
+    }
+    [self ml_setFileDropHighlightIndex:idx];
+    return NSDragOperationGeneric;
+}
+
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    return [self ml_fileDropOperationForEvent:sender];
+}
+
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
+    return [self ml_fileDropOperationForEvent:sender];
+}
+
+- (void)draggingExited:(id<NSDraggingInfo>)sender {
+    (void)sender;
+    [self ml_clearFileDropHighlight];
+}
+
+- (void)draggingEnded:(id<NSDraggingInfo>)sender {
+    (void)sender;
+    [self ml_clearFileDropHighlight];
+}
+
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)sender {
+    return [self ml_fileDropOperationForEvent:sender] != NSDragOperationNone;
+}
+
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    NSInteger idx = self.fileDropHighlightIndex;
+    if (idx < 0) {
+        NSPoint p = [self convertPoint:sender.draggingLocation fromView:nil];
+        idx = [self indexAtPoint:p];
+    }
+    [self ml_clearFileDropHighlight];
+    if (idx < 0 || idx >= (NSInteger)self.items.count) {
+        return NO;
+    }
+    if (![self.delegate respondsToSelector:@selector(taskbarView:didDropFileURLs:atIndex:)]) {
+        return NO;
+    }
+    NSArray<NSURL *> *urls = [self ml_fileURLsFromPasteboard:sender.draggingPasteboard];
+    [self.delegate taskbarView:self didDropFileURLs:urls atIndex:idx];
+    return YES;
 }
 
 @end
