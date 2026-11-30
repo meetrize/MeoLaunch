@@ -21,6 +21,12 @@
 #import "MLTaskbarView.h"
 #import "MLAudioActivityMonitor.h"
 #import "MLAppAudioMuteController.h"
+#import "MLCountdownStore.h"
+#import "MLCountdownScheduler.h"
+#import "MLCountdownEditorWindow.h"
+#import "MLCountdownMenuController.h"
+#import "MLCountdownStatusController.h"
+#import "MLCountdownNotifier.h"
 
 #include "ml_app_index.h"
 #include "ml_layout.h"
@@ -30,11 +36,12 @@
 
 static NSString *const kMLDidPromptAccessibilityKey = @"MLDidPromptAccessibilityGuide";
 
-@interface AppDelegate () <MLHotCornerMonitorDelegate, MLHotKeyManagerDelegate, MLOverlayControllerDelegate, MLTaskbarAppActions, MLChipLocatorControllerDelegate>
+@interface AppDelegate () <MLHotCornerMonitorDelegate, MLHotKeyManagerDelegate, MLOverlayControllerDelegate, MLTaskbarAppActions, MLChipLocatorControllerDelegate, NSMenuDelegate>
 @property (nonatomic, strong) NSStatusItem *statusItem;
 @property (nonatomic, strong) NSMenuItem *showOverlayItem;
 @property (nonatomic, strong) NSMenuItem *retryHotCornerItem;
 @property (nonatomic, strong) NSMenuItem *prefsItem;
+@property (nonatomic, strong) NSMenuItem *addCountdownItem;
 @property (nonatomic, strong) NSMenuItem *quitItem;
 @property (nonatomic, strong) MLOverlayController *overlay;
 @property (nonatomic, strong) MLHotCornerMonitor *hotCorner;
@@ -51,6 +58,12 @@ static NSString *const kMLDidPromptAccessibilityKey = @"MLDidPromptAccessibility
 @property (nonatomic, strong) MLTaskbarController *taskbar;
 @property (nonatomic, strong) MLChipLocatorController *chipLocator;
 @property (nonatomic, strong) MLMemoryStatusController *memoryStatus;
+@property (nonatomic, strong) MLCountdownStore *countdownStore;
+@property (nonatomic, strong) MLCountdownScheduler *countdownScheduler;
+@property (nonatomic, strong) MLCountdownEditorWindow *countdownEditor;
+@property (nonatomic, strong) MLCountdownMenuController *countdownMenu;
+@property (nonatomic, strong) MLCountdownStatusController *countdownStatus;
+@property (nonatomic, strong) MLCountdownNotifier *countdownNotifier;
 @property (nonatomic, strong) MLIdleMemoryReclaimer *idleMemoryReclaimer;
 @property (nonatomic, strong) MLAppScanWatcher *appScanWatcher;
 @property (nonatomic, assign) MLAppIndex appIndex;
@@ -116,6 +129,7 @@ static NSString *const kMLDidPromptAccessibilityKey = @"MLDidPromptAccessibility
     [self.overlay setIconCacheMaxEntries:self.config.overlayIconCacheMax];
     [self.runningApps applyWindowPollInterval:self.config.taskbarWindowPollSeconds];
     self.memoryStatus = [[MLMemoryStatusController alloc] init];
+    [self setupCountdownScheduler];
 
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(configDidChange:)
@@ -408,10 +422,32 @@ static NSString *const kMLDidPromptAccessibilityKey = @"MLDidPromptAccessibility
     [self.idleMemoryReclaimer stop];
     self.idleMemoryReclaimer = nil;
     [self.memoryStatus stop];
+    [self.countdownScheduler stop];
+    self.countdownScheduler = nil;
+    [self.countdownStatus stop];
+    self.countdownStatus = nil;
     [self.taskbar stop];
     [self.hotKey unregisterAll];
     [self.hotCorner stop];
     ml_app_index_clear(&_appIndex);
+}
+
+- (void)setupCountdownScheduler {
+    self.countdownStore = [[MLCountdownStore alloc] init];
+    [self.countdownStore loadFromDisk];
+    self.countdownScheduler = [[MLCountdownScheduler alloc] initWithStore:self.countdownStore];
+    self.countdownNotifier = [[MLCountdownNotifier alloc] initWithStore:self.countdownStore];
+    __weak typeof(self) weakSelf = self;
+    self.countdownScheduler.onNeedsNotify = ^(MLCountdownItem *item, NSDate *occurrenceDueAt) {
+        __strong typeof(weakSelf) self = weakSelf;
+        [self.countdownNotifier notifyItem:item occurrenceDueAt:occurrenceDueAt];
+    };
+    [self.countdownScheduler start];
+    [self.countdownScheduler processDueEvents];
+    self.countdownEditor = [[MLCountdownEditorWindow alloc] initWithStore:self.countdownStore];
+    self.countdownMenu = [[MLCountdownMenuController alloc] initWithStore:self.countdownStore
+                                                                   editor:self.countdownEditor];
+    self.countdownStatus = [[MLCountdownStatusController alloc] initWithStore:self.countdownStore];
 }
 
 - (void)setupStatusItem {
@@ -445,6 +481,9 @@ static NSString *const kMLDidPromptAccessibilityKey = @"MLDidPromptAccessibility
     self.prefsItem = [[NSMenuItem alloc] initWithTitle:@""
                                                 action:@selector(showPrefs:)
                                          keyEquivalent:@","];
+    self.addCountdownItem = [[NSMenuItem alloc] initWithTitle:@""
+                                                       action:@selector(showAddCountdown:)
+                                                keyEquivalent:@""];
     self.quitItem = [[NSMenuItem alloc] initWithTitle:@""
                                                action:@selector(quit:)
                                         keyEquivalent:@"q"];
@@ -452,15 +491,36 @@ static NSString *const kMLDidPromptAccessibilityKey = @"MLDidPromptAccessibility
     [menu addItem:self.retryHotCornerItem];
     [menu addItem:self.prefsItem];
     [menu addItem:[NSMenuItem separatorItem]];
+    [menu addItem:self.addCountdownItem];
+    [menu addItem:[NSMenuItem separatorItem]];
     [menu addItem:self.quitItem];
+    menu.delegate = self;
+    self.countdownMenu.addCountdownItem = self.addCountdownItem;
+    self.countdownMenu.quitItem = self.quitItem;
     self.statusItem.menu = menu;
+    self.countdownStatus.sharedMenu = menu;
+    [self.countdownStatus start];
     [self refreshStatusMenuTitles];
+}
+
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+    if (menu != self.statusItem.menu) {
+        return;
+    }
+    [self.countdownMenu rebuildSectionInMenu:menu];
+    [self refreshStatusMenuTitles];
+}
+
+- (void)showAddCountdown:(id)sender {
+    (void)sender;
+    [self.countdownEditor showNew];
 }
 
 - (void)refreshStatusMenuTitles {
     self.showOverlayItem.title = [MLStrings t:@"menu.show_overlay"];
     self.retryHotCornerItem.title = [MLStrings t:@"menu.retry_hot_corner"];
     self.prefsItem.title = [MLStrings t:@"menu.preferences"];
+    self.addCountdownItem.title = [MLStrings t:@"menu.add_countdown"];
     self.quitItem.title = [MLStrings t:@"menu.quit"];
     if (self.statusItem.button) {
         NSString *tip = [MLStrings t:@"menu.tooltip"];
@@ -479,6 +539,7 @@ static NSString *const kMLDidPromptAccessibilityKey = @"MLDidPromptAccessibility
     if (self.config.memoryFreeEnabled) {
         [self.memoryStatus startWithInterval:self.config.memoryFreeIntervalSeconds];
     }
+    [self.countdownStatus refresh];
 }
 
 - (void)showOverlay:(id)sender {

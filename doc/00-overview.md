@@ -37,6 +37,8 @@
 | [21-plan.md](./21-plan.md) | H0–H4 任务卡（已完成） |
 | [22-taskbar-chip-locator.md](./22-taskbar-chip-locator.md) | 任务栏「快速定位芯片」：快捷键面板搜索/MRU/多屏 |
 | [22-plan.md](./22-plan.md) | Q0–Q5 任务卡（已完成） |
+| [25-menubar-countdown.md](./25-menubar-countdown.md) | 菜单栏倒计时：事件列表 / 循环 / 合并文字条 / 到期通知 |
+| [25-plan.md](./25-plan.md) | C0–C6 任务卡 |
 
 ## 产品定位
 

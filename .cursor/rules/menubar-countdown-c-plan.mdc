@@ -1,0 +1,35 @@
+---
+description: 菜单栏倒计时 C-Plan 全自动开发（25-plan）
+globs:
+  - Sources/**
+  - Scripts/**
+  - doc/25*.md
+alwaysApply: true
+---
+
+# MeoLaunch C-Plan（菜单栏倒计时）
+
+当仓库存在未完成的 `doc/25-plan.md` 任务卡时，**优先**执行 25-plan（高于已全部 done 的 22/21/20/19/…-plan）。
+
+## 触发语
+
+用户说「继续」「继续自动化」「全自动开发」「做 C 计划」「按 25-plan」「倒计时」「Countdown」「菜单栏倒计时」等 → 立刻读 `doc/25-plan.md` 的 **Status**，执行第一个 `pending` 卡。
+
+## 全自动协议
+
+1. 读 `doc/25-menubar-countdown.md` 理解目标（若尚未读过）。
+2. **一次一卡**实现；跑该卡验收（至少 `./Scripts/build.sh`，纯文档卡除外）。
+3. 把该卡 Status 改为 `done` 并写备注。
+4. **同一会话继续下一张 pending**，直到全部 `done`、验收失败需决策、或用户打断。
+5. 遵守 peek 不变量：`.cursor/rules/taskbar-peek-invariants.mdc`（本功能不碰 taskbar）。
+6. 不引入第三方库；不改 `doc/00`–`doc/06` 正文（`00-overview` 索引表可以加链接）。
+7. 非用户明确要求不要 git commit / push。
+8. 菜单栏**不做**真胶囊（原生等宽文字）；胶囊**仅**下拉菜单行。
+9. 菜单栏倒计时**合并为 1 个** StatusItem；总条目 ≤20；`showInMenuBar` ≤5。
+10. 到期：系统通知；循环滚下一期；非循环保留已到期可删；用 `NSCalendar` 滚期，禁止裸秒数。
+
+## 目标摘要
+
+- 下拉：「添加倒计时」+ 全部事件胶囊列表（名 + 剩余；tip 到期时刻）。
+- 可选钉菜单栏：合并原生文字条。
+- 持久化 `countdowns.json`；不进 `config.json` 列表数据。

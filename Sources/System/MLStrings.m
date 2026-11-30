@@ -29,6 +29,134 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *sTable;
             @"en" : @"Quit MeoLaunch",
             @"zh" : @"退出 MeoLaunch",
         },
+        @"menu.add_countdown" : @{
+            @"en" : @"Add Countdown…",
+            @"zh" : @"添加倒计时…",
+        },
+        @"countdown.editor.title_new" : @{
+            @"en" : @"Add Countdown",
+            @"zh" : @"添加倒计时",
+        },
+        @"countdown.editor.title_edit" : @{
+            @"en" : @"Edit Countdown",
+            @"zh" : @"编辑倒计时",
+        },
+        @"countdown.editor.name" : @{
+            @"en" : @"Name",
+            @"zh" : @"事件名称",
+        },
+        @"countdown.editor.name_placeholder" : @{
+            @"en" : @"e.g. Holiday",
+            @"zh" : @"例如：假期",
+        },
+        @"countdown.editor.due" : @{
+            @"en" : @"Due",
+            @"zh" : @"到期时间",
+        },
+        @"countdown.editor.repeat" : @{
+            @"en" : @"Repeat",
+            @"zh" : @"循环",
+        },
+        @"countdown.editor.show_in_menubar" : @{
+            @"en" : @"Show in menu bar",
+            @"zh" : @"显示在菜单栏",
+        },
+        @"countdown.editor.save" : @{
+            @"en" : @"Save",
+            @"zh" : @"保存",
+        },
+        @"countdown.editor.cancel" : @{
+            @"en" : @"Cancel",
+            @"zh" : @"取消",
+        },
+        @"countdown.editor.delete" : @{
+            @"en" : @"Delete",
+            @"zh" : @"删除",
+        },
+        @"countdown.editor.error_empty_name" : @{
+            @"en" : @"Please enter a name.",
+            @"zh" : @"请填写事件名称。",
+        },
+        @"countdown.editor.error_missing" : @{
+            @"en" : @"This countdown no longer exists.",
+            @"zh" : @"该倒计时已不存在。",
+        },
+        @"countdown.editor.error_max_items" : @{
+            @"en" : @"Limit reached (20 countdowns).",
+            @"zh" : @"已达上限（最多 20 条）。",
+        },
+        @"countdown.editor.error_menubar_cap" : @{
+            @"en" : @"Menu bar limit is 5. Turn off “Show in menu bar” or hide another.",
+            @"zh" : @"菜单栏最多显示 5 条。请取消勾选或先隐藏其他项。",
+        },
+        @"countdown.editor.error_save" : @{
+            @"en" : @"Could not save.",
+            @"zh" : @"保存失败。",
+        },
+        @"countdown.editor.hint_weekdays_snap" : @{
+            @"en" : @"Weekday repeat: weekend date moved to next Monday.",
+            @"zh" : @"工作日循环：周末已调整到下周一。",
+        },
+        @"countdown.repeat.none" : @{
+            @"en" : @"Off",
+            @"zh" : @"关闭",
+        },
+        @"countdown.repeat.daily" : @{
+            @"en" : @"Daily",
+            @"zh" : @"每天",
+        },
+        @"countdown.repeat.weekly" : @{
+            @"en" : @"Weekly",
+            @"zh" : @"每周",
+        },
+        @"countdown.repeat.monthly" : @{
+            @"en" : @"Monthly",
+            @"zh" : @"每月",
+        },
+        @"countdown.repeat.yearly" : @{
+            @"en" : @"Yearly",
+            @"zh" : @"每年",
+        },
+        @"countdown.repeat.weekdays" : @{
+            @"en" : @"Weekdays",
+            @"zh" : @"工作日",
+        },
+        @"countdown.menu.section" : @{
+            @"en" : @"Countdowns",
+            @"zh" : @"倒计时",
+        },
+        @"countdown.menu.edit" : @{
+            @"en" : @"Edit…",
+            @"zh" : @"编辑…",
+        },
+        @"countdown.menu.show_in_menubar" : @{
+            @"en" : @"Show in Menu Bar",
+            @"zh" : @"显示在菜单栏",
+        },
+        @"countdown.menu.hide_from_menubar" : @{
+            @"en" : @"Hide from Menu Bar",
+            @"zh" : @"从菜单栏隐藏",
+        },
+        @"countdown.menu.delete" : @{
+            @"en" : @"Delete",
+            @"zh" : @"删除",
+        },
+        @"countdown.remaining.expired" : @{
+            @"en" : @"Expired",
+            @"zh" : @"已到期",
+        },
+        @"countdown.remaining.days_hm" : @{
+            @"en" : @"%ldd %ld:%02ld",
+            @"zh" : @"%ld天 %ld:%02ld",
+        },
+        @"countdown.notify.fallback_title" : @{
+            @"en" : @"Countdown",
+            @"zh" : @"倒计时",
+        },
+        @"countdown.notify.expired_body" : @{
+            @"en" : @"This countdown has ended.",
+            @"zh" : @"该倒计时已到期。",
+        },
         @"menu.tooltip" : @{
             @"en" : @"MeoLaunch",
             @"zh" : @"MeoLaunch",
