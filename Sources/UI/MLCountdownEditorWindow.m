@@ -4,6 +4,7 @@
 #import "MLStrings.h"
 
 #import <UserNotifications/UserNotifications.h>
+#include <float.h>
 
 @interface MLCountdownEditorFormView : NSView
 @end
@@ -24,6 +25,8 @@
 @property (nonatomic, strong) NSTextField *repeatLabel;
 @property (nonatomic, strong) NSPopUpButton *repeatPopup;
 @property (nonatomic, strong) NSButton *showInMenuBarCheckbox;
+@property (nonatomic, strong) NSTextField *leadLabel;
+@property (nonatomic, strong) NSPopUpButton *leadPopup;
 @property (nonatomic, strong) NSTextField *hintLabel;
 @property (nonatomic, strong) NSButton *saveBtn;
 @property (nonatomic, strong) NSButton *cancelBtn;
@@ -32,10 +35,26 @@
 
 @implementation MLCountdownEditorWindow
 
-static const CGFloat kWinW = 420;
-static const CGFloat kWinH = 280;
+static const CGFloat kWinW = 440;
+static const CGFloat kWinH = 330;
 static const CGFloat kPad = 20;
-static const CGFloat kLabelW = 100;
+static const CGFloat kLabelW = 110;
+
+/** Preset lead times (seconds). 0 = always. */
+static const NSTimeInterval kMLCountdownLeadPresets[] = {
+    0,
+    15 * 60,
+    30 * 60,
+    60 * 60,
+    3 * 60 * 60,
+    6 * 60 * 60,
+    12 * 60 * 60,
+    24 * 60 * 60,
+    3 * 24 * 60 * 60,
+    7 * 24 * 60 * 60,
+};
+static const NSUInteger kMLCountdownLeadPresetCount =
+    sizeof(kMLCountdownLeadPresets) / sizeof(kMLCountdownLeadPresets[0]);
 
 - (instancetype)initWithStore:(MLCountdownStore *)store {
     self = [super init];
@@ -95,16 +114,24 @@ static const CGFloat kLabelW = 100;
     y += 36;
 
     self.showInMenuBarCheckbox = [NSButton checkboxWithTitle:@""
-                                                      target:nil
-                                                      action:nil];
+                                                      target:self
+                                                      action:@selector(showInMenuBarChanged:)];
     self.showInMenuBarCheckbox.frame = NSMakeRect(fieldX, y, fieldW, 24);
     [form addSubview:self.showInMenuBarCheckbox];
     y += 32;
 
+    self.leadLabel = [self makeLabel];
+    self.leadLabel.frame = NSMakeRect(kPad, y + 2, kLabelW, 20);
+    [form addSubview:self.leadLabel];
+    self.leadPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(fieldX, y, fieldW, 26)
+                                                pullsDown:NO];
+    [form addSubview:self.leadPopup];
+    y += 36;
+
     self.hintLabel = [self makeLabel];
     self.hintLabel.textColor = [NSColor secondaryLabelColor];
     self.hintLabel.font = [NSFont systemFontOfSize:11];
-    self.hintLabel.frame = NSMakeRect(kPad, y, kWinW - 2 * kPad, 32);
+    self.hintLabel.frame = NSMakeRect(kPad, y, kWinW - 2 * kPad, 36);
     self.hintLabel.maximumNumberOfLines = 2;
     [form addSubview:self.hintLabel];
 
@@ -147,6 +174,7 @@ static const CGFloat kLabelW = 100;
     self.dueLabel.stringValue = [MLStrings t:@"countdown.editor.due"];
     self.repeatLabel.stringValue = [MLStrings t:@"countdown.editor.repeat"];
     self.showInMenuBarCheckbox.title = [MLStrings t:@"countdown.editor.show_in_menubar"];
+    self.leadLabel.stringValue = [MLStrings t:@"countdown.editor.menubar_lead"];
     self.saveBtn.title = [MLStrings t:@"countdown.editor.save"];
     self.cancelBtn.title = [MLStrings t:@"countdown.editor.cancel"];
     self.deleteBtn.title = [MLStrings t:@"countdown.editor.delete"];
@@ -162,6 +190,69 @@ static const CGFloat kLabelW = 100;
     if (selected >= 0 && selected < self.repeatPopup.numberOfItems) {
         [self.repeatPopup selectItemAtIndex:selected];
     }
+
+    NSInteger leadSelected = self.leadPopup.indexOfSelectedItem;
+    NSTimeInterval keepLead = (leadSelected >= 0 && (NSUInteger)leadSelected < kMLCountdownLeadPresetCount)
+                                  ? kMLCountdownLeadPresets[leadSelected]
+                                  : 0;
+    [self rebuildLeadPopupSelectingSeconds:keepLead];
+    [self updateLeadControlsEnabled];
+}
+
+- (NSArray<NSString *> *)leadPresetTitles {
+    return @[
+        [MLStrings t:@"countdown.lead.always"],
+        [MLStrings t:@"countdown.lead.15m"],
+        [MLStrings t:@"countdown.lead.30m"],
+        [MLStrings t:@"countdown.lead.1h"],
+        [MLStrings t:@"countdown.lead.3h"],
+        [MLStrings t:@"countdown.lead.6h"],
+        [MLStrings t:@"countdown.lead.12h"],
+        [MLStrings t:@"countdown.lead.1d"],
+        [MLStrings t:@"countdown.lead.3d"],
+        [MLStrings t:@"countdown.lead.7d"],
+    ];
+}
+
+- (void)rebuildLeadPopupSelectingSeconds:(NSTimeInterval)seconds {
+    [self.leadPopup removeAllItems];
+    NSArray<NSString *> *titles = [self leadPresetTitles];
+    for (NSString *t in titles) {
+        [self.leadPopup addItemWithTitle:t];
+    }
+    [self selectLeadPopupForSeconds:seconds];
+}
+
+- (void)selectLeadPopupForSeconds:(NSTimeInterval)seconds {
+    NSUInteger best = 0;
+    NSTimeInterval bestDiff = (NSTimeInterval)DBL_MAX;
+    for (NSUInteger i = 0; i < kMLCountdownLeadPresetCount; i++) {
+        NSTimeInterval diff = fabs(kMLCountdownLeadPresets[i] - seconds);
+        if (diff < bestDiff) {
+            bestDiff = diff;
+            best = i;
+        }
+    }
+    [self.leadPopup selectItemAtIndex:(NSInteger)best];
+}
+
+- (NSTimeInterval)leadSecondsFromPopup {
+    NSInteger idx = self.leadPopup.indexOfSelectedItem;
+    if (idx < 0 || (NSUInteger)idx >= kMLCountdownLeadPresetCount) {
+        return 0;
+    }
+    return kMLCountdownLeadPresets[idx];
+}
+
+- (void)showInMenuBarChanged:(id)sender {
+    (void)sender;
+    [self updateLeadControlsEnabled];
+}
+
+- (void)updateLeadControlsEnabled {
+    BOOL on = self.showInMenuBarCheckbox.state == NSControlStateValueOn;
+    self.leadLabel.textColor = on ? [NSColor labelColor] : [NSColor disabledControlTextColor];
+    self.leadPopup.enabled = on;
 }
 
 - (MLCountdownRepeatRule)repeatRuleFromPopup {
@@ -243,6 +334,8 @@ static const CGFloat kLabelW = 100;
     self.showInMenuBarCheckbox.state = NSControlStateValueOn;
     self.hintLabel.stringValue = @"";
     [self reloadLocalizedStrings];
+    [self selectLeadPopupForSeconds:0];
+    [self updateLeadControlsEnabled];
     [self present];
 }
 
@@ -261,6 +354,8 @@ static const CGFloat kLabelW = 100;
         item.showInMenuBar ? NSControlStateValueOn : NSControlStateValueOff;
     self.hintLabel.stringValue = @"";
     [self reloadLocalizedStrings];
+    [self selectLeadPopupForSeconds:item.menuBarLeadSeconds];
+    [self updateLeadControlsEnabled];
     [self present];
 }
 
@@ -312,6 +407,7 @@ static const CGFloat kLabelW = 100;
 
     BOOL showBar = self.showInMenuBarCheckbox.state == NSControlStateValueOn;
     MLCountdownRepeatRule rule = [self repeatRuleFromPopup];
+    NSTimeInterval lead = showBar ? [self leadSecondsFromPopup] : 0;
 
     BOOL ok = NO;
     if (self.editingItemId.length > 0) {
@@ -326,6 +422,7 @@ static const CGFloat kLabelW = 100;
         updated.dueAt = due;
         updated.repeatRule = rule;
         updated.showInMenuBar = showBar;
+        updated.menuBarLeadSeconds = lead;
         updated.timeZone = [NSTimeZone localTimeZone].name;
         ok = [store updateItem:updated];
     } else {
@@ -337,6 +434,7 @@ static const CGFloat kLabelW = 100;
         MLCountdownItem *item = [MLCountdownItem itemWithTitle:title dueAt:due];
         item.repeatRule = rule;
         item.showInMenuBar = showBar;
+        item.menuBarLeadSeconds = lead;
         ok = [store addItem:item];
     }
 

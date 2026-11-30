@@ -69,6 +69,7 @@ static BOOL MLCountdownRepeatIsValid(NSString *rule) {
     item.timeZone = [NSTimeZone localTimeZone].name;
     item.repeatRule = MLCountdownRepeatNone;
     item.showInMenuBar = YES;
+    item.menuBarLeadSeconds = 0;
     NSDate *now = [NSDate date];
     item.createdAt = now;
     item.updatedAt = now;
@@ -85,6 +86,7 @@ static BOOL MLCountdownRepeatIsValid(NSString *rule) {
     c.timeZone = self.timeZone;
     c.repeatRule = self.repeatRule;
     c.showInMenuBar = self.showInMenuBar;
+    c.menuBarLeadSeconds = self.menuBarLeadSeconds;
     c.createdAt = self.createdAt;
     c.updatedAt = self.updatedAt;
     c.lastNotifiedDueAt = self.lastNotifiedDueAt;
@@ -102,7 +104,15 @@ static BOOL MLCountdownRepeatIsValid(NSString *rule) {
 }
 
 - (BOOL)isMenuBarActiveAtDate:(NSDate *)now {
-    return self.showInMenuBar && ![self isExpiredAtDate:now];
+    if (!self.showInMenuBar || [self isExpiredAtDate:now] || !self.dueAt || !now) {
+        return NO;
+    }
+    if (self.menuBarLeadSeconds <= 0) {
+        return YES; /* always while enabled */
+    }
+    NSTimeInterval remaining = [self.dueAt timeIntervalSinceDate:now];
+    /* Within lead window (including overdue recurring before roll). */
+    return remaining <= self.menuBarLeadSeconds;
 }
 
 - (NSDictionary *)JSONDictionary {
@@ -120,6 +130,11 @@ static BOOL MLCountdownRepeatIsValid(NSString *rule) {
     d[@"timeZone"] = self.timeZone.length > 0 ? self.timeZone : [NSTimeZone localTimeZone].name;
     d[@"repeat"] = MLCountdownRepeatIsValid(self.repeatRule) ? self.repeatRule : MLCountdownRepeatNone;
     d[@"showInMenuBar"] = @(self.showInMenuBar);
+    NSTimeInterval lead = self.menuBarLeadSeconds;
+    if (lead < 0) {
+        lead = 0;
+    }
+    d[@"menuBarLeadSeconds"] = @((NSInteger)llround(lead));
     NSString *created = MLCountdownISOStringFromDate(self.createdAt);
     NSString *updated = MLCountdownISOStringFromDate(self.updatedAt);
     if (created) {
@@ -163,6 +178,13 @@ static BOOL MLCountdownRepeatIsValid(NSString *rule) {
                           : MLCountdownRepeatNone;
     id show = dict[@"showInMenuBar"];
     item.showInMenuBar = [show respondsToSelector:@selector(boolValue)] ? [show boolValue] : NO;
+    id lead = dict[@"menuBarLeadSeconds"];
+    if ([lead respondsToSelector:@selector(doubleValue)]) {
+        NSTimeInterval v = [lead doubleValue];
+        item.menuBarLeadSeconds = v > 0 ? v : 0;
+    } else {
+        item.menuBarLeadSeconds = 0;
+    }
     item.createdAt = MLCountdownDateFromISOString(dict[@"createdAt"]) ?: dueAt;
     item.updatedAt = MLCountdownDateFromISOString(dict[@"updatedAt"]) ?: item.createdAt;
     id last = dict[@"lastNotifiedDueAt"];

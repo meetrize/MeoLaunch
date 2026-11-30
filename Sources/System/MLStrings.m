@@ -61,6 +61,50 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *sTable;
             @"en" : @"Show in menu bar",
             @"zh" : @"显示在菜单栏",
         },
+        @"countdown.editor.menubar_lead" : @{
+            @"en" : @"Show ahead",
+            @"zh" : @"提前显示",
+        },
+        @"countdown.lead.always" : @{
+            @"en" : @"Always",
+            @"zh" : @"始终显示",
+        },
+        @"countdown.lead.15m" : @{
+            @"en" : @"15 minutes before",
+            @"zh" : @"提前 15 分钟",
+        },
+        @"countdown.lead.30m" : @{
+            @"en" : @"30 minutes before",
+            @"zh" : @"提前 30 分钟",
+        },
+        @"countdown.lead.1h" : @{
+            @"en" : @"1 hour before",
+            @"zh" : @"提前 1 小时",
+        },
+        @"countdown.lead.3h" : @{
+            @"en" : @"3 hours before",
+            @"zh" : @"提前 3 小时",
+        },
+        @"countdown.lead.6h" : @{
+            @"en" : @"6 hours before",
+            @"zh" : @"提前 6 小时",
+        },
+        @"countdown.lead.12h" : @{
+            @"en" : @"12 hours before",
+            @"zh" : @"提前 12 小时",
+        },
+        @"countdown.lead.1d" : @{
+            @"en" : @"1 day before",
+            @"zh" : @"提前 1 天",
+        },
+        @"countdown.lead.3d" : @{
+            @"en" : @"3 days before",
+            @"zh" : @"提前 3 天",
+        },
+        @"countdown.lead.7d" : @{
+            @"en" : @"7 days before",
+            @"zh" : @"提前 7 天",
+        },
         @"countdown.editor.save" : @{
             @"en" : @"Save",
             @"zh" : @"保存",

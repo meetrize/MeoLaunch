@@ -24,6 +24,11 @@ FOUNDATION_EXPORT MLCountdownRepeatRule const MLCountdownRepeatWeekdays;
 @property (nonatomic, copy) NSString *timeZone; /* e.g. Asia/Shanghai */
 @property (nonatomic, copy) MLCountdownRepeatRule repeatRule;
 @property (nonatomic, assign) BOOL showInMenuBar;
+/**
+ * Only show on menu bar when remaining time ≤ this many seconds.
+ * 0 = always (while showInMenuBar && not expired).
+ */
+@property (nonatomic, assign) NSTimeInterval menuBarLeadSeconds;
 @property (nonatomic, strong) NSDate *createdAt;
 @property (nonatomic, strong) NSDate *updatedAt;
 /** Last dueAt for which a notification was posted; nil if never. */
@@ -34,7 +39,7 @@ FOUNDATION_EXPORT MLCountdownRepeatRule const MLCountdownRepeatWeekdays;
 /** Non-recurring and now >= dueAt. */
 - (BOOL)isExpiredAtDate:(NSDate *)now;
 
-/** Eligible for menu-bar merge (showInMenuBar && !expired). */
+/** Eligible for menu-bar merge (showInMenuBar && !expired && within lead window). */
 - (BOOL)isMenuBarActiveAtDate:(NSDate *)now;
 
 - (nullable NSDictionary *)JSONDictionary;
