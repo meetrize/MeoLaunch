@@ -178,13 +178,13 @@ static void test_hiddenIdleChipSuppressed(void) {
     Assert([tb.hideStore hidePath:path], "hidePath succeeds");
     Assert([tb.hideStore isHidden:path], "path marked hidden");
     Assert([tb shouldSuppressIdleChipForPath:path pathsWithVisibleWindows:[NSSet set]],
-           "hidden + no windows → suppress idle chip");
+           "hidden → suppress all chips (incl. idle)");
     NSSet *withWin = [NSSet setWithObject:path];
-    Assert(![tb shouldSuppressIdleChipForPath:path pathsWithVisibleWindows:withWin],
-           "hidden + has windows → do not suppress (window chips stay)");
+    Assert([tb shouldSuppressIdleChipForPath:path pathsWithVisibleWindows:withWin],
+           "hidden + has windows → still suppress (no bar chips)");
     Assert([tb.hideStore unhidePath:path], "unhidePath succeeds");
     Assert(![tb shouldSuppressIdleChipForPath:path pathsWithVisibleWindows:[NSSet set]],
-           "after unhide idle chips allowed again");
+           "after unhide chips allowed again");
 }
 
 static void test_userArmedBypassesIgnore(void) {

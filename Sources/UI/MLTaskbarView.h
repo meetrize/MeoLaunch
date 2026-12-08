@@ -29,6 +29,7 @@ typedef NS_ENUM(NSInteger, MLTaskbarMenuAction) {
     MLTaskbarMenuActionFullscreenToggle,
     MLTaskbarMenuActionPinToggle,
     MLTaskbarMenuActionHideChipToggle,
+    MLTaskbarMenuActionUnhideHiddenChip,
     MLTaskbarMenuActionAudioMuteToggle,
     MLTaskbarMenuActionSearchButtonToggle,
     MLTaskbarMenuActionShowDesktopButtonToggle,
@@ -66,6 +67,8 @@ typedef NS_ENUM(NSInteger, MLTaskbarMenuAction) {
 @property (nonatomic, assign) BOOL pinned;
 @property (nonatomic, assign) BOOL taskChipHidden;
 @property (nonatomic, assign) BOOL canToggleHideChip;
+/** Paths currently in the hide store (for「显示隐藏芯片」submenu). */
+@property (nonatomic, copy) NSArray<NSString *> *hiddenChipPaths;
 @property (nonatomic, assign) BOOL audioMuteAvailable;
 @property (nonatomic, assign) BOOL audioMuted;
 @end
@@ -88,6 +91,8 @@ typedef NS_ENUM(NSInteger, MLTaskbarMenuAction) {
 - (void)taskbarView:(MLTaskbarView *)view
     didSelectAction:(MLTaskbarMenuAction)action
             atIndex:(NSInteger)index;
+/** Unhide a path chosen from the「显示隐藏芯片」submenu. */
+- (void)taskbarView:(MLTaskbarView *)view didSelectUnhidePath:(NSString *)path;
 /** Fill live menu state; index < 0 means empty bar (no chip). */
 - (void)taskbarView:(MLTaskbarView *)view
      menuFlags:(MLTaskbarMenuFlags *)flags

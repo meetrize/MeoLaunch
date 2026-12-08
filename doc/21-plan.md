@@ -21,7 +21,7 @@
 4. Commit 仅在用户明确要求时；message 用简体中文。  
 5. 改完把 Status 标 `done` 并写备注。  
 6. 遵守 peek 不变量：`.cursor/rules/taskbar-peek-invariants.mdc`。  
-7. **有窗芯片永不因 hidden 被丢弃**；仅抑制无窗时的 `RunningNoWindow` / `PinnedOnly`。  
+7. **隐藏后该 path 完全不占任务栏**（含 RunningWindow）；经「显示隐藏芯片」恢复。  
 8. 隐藏按 app `path`（与 pin 同粒度）；不引入新 `kind`。
 
 ---

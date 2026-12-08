@@ -2,7 +2,7 @@
 
 > 在 MeoLaunch 上增加 Windows 风格的轻量任务栏：**每屏一条**，以该屏窗口芯片为主，**图标旁显示标题**，支持钉住。  
 > **扩展（N-Plan）**：全局无窗但仍在跑的 Regular 应用，仅在**主屏**显示一条 `RunningNoWindow`（样式区分于有窗芯片）。见 [20-taskbar-running-no-window.md](./20-taskbar-running-no-window.md)。  
-> **扩展（H-Plan）**：右键「隐藏任务芯片」后，该 app **无窗时不占位**；有窗仍显示窗口芯片。见 [21-taskbar-hide-chip.md](./21-taskbar-hide-chip.md)。  
+> **扩展（H-Plan）**：右键「隐藏任务芯片」后，该 app **完全不占任务栏**；经「显示隐藏芯片」子菜单恢复。见 [21-taskbar-hide-chip.md](./21-taskbar-hide-chip.md)。  
 > **扩展（Q-Plan，已完成）**：全局快捷键弹出芯片定位面板（搜索 / 多屏 / MRU）。见 [22-taskbar-chip-locator.md](./22-taskbar-chip-locator.md) / [22-plan.md](./22-plan.md)。
 
 相关实现任务卡见 [07-agent-playbook.md](./07-agent-playbook.md)（T0–T5）；无窗运行态见 [20-plan.md](./20-plan.md)；隐藏芯片见 [21-plan.md](./21-plan.md)；快速定位见 [22-plan.md](./22-plan.md)。
@@ -25,7 +25,7 @@
 | 声音指示（扩展） | macOS 14.2+：出声应用芯片显示喇叭；点角标 / 右键静音。设计见 [19-taskbar-audio-indicator.md](./19-taskbar-audio-indicator.md) |
 | AI 活动指示（扩展） | Zed / Cursor 正在生成回复 / 执行 Agent 工具时，芯片图标上叠加半透明旋转圈；结束自动消失。设计见 [23-zed-ai-activity.md](./23-zed-ai-activity.md) / [24-cursor-ai-activity.md](./24-cursor-ai-activity.md) |
 | 无窗仍运行（扩展） | Regular 进程在、全局无窗芯片 → **主屏**一条淡化虚线芯片。设计见 [20-taskbar-running-no-window.md](./20-taskbar-running-no-window.md) |
-| 隐藏任务芯片（扩展） | 无窗不显示 idle 芯片（NoWindow/Pin）；有窗仍显示。设计见 [21-taskbar-hide-chip.md](./21-taskbar-hide-chip.md) |
+| 隐藏任务芯片（扩展） | 完全不占任务栏；右键「显示隐藏芯片」恢复。设计见 [21-taskbar-hide-chip.md](./21-taskbar-hide-chip.md) |
 
 ### 非目标（明确不做）
 

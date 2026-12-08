@@ -16,7 +16,10 @@
 进入全屏 / 退出全屏        ← 文案随 AXFullScreen 切换
 ────────
 钉住 / 取消钉住            ← 保留现有
-隐藏任务芯片 / 显示任务芯片 ← 见 §3.4b / [21-taskbar-hide-chip.md](./21-taskbar-hide-chip.md)
+隐藏任务芯片 ← 见 §3.4b / [21-taskbar-hide-chip.md](./21-taskbar-hide-chip.md)
+────────
+显示隐藏芯片 ▸
+显示搜索按钮 / 显示桌面按钮
 ────────
 MeoLaunch ▸
     关于 MeoLaunch
@@ -26,7 +29,7 @@ MeoLaunch ▸
 
 同迭代强烈建议：
 
-- **空白任务栏右键**：仅 MeoLaunch 子菜单（关于 / 设置 / 退出）
+- **空白任务栏右键**：显示隐藏芯片 + 按钮开关 + MeoLaunch 子菜单
 - **打开菜单时现场读状态**（soft / AXFullScreen），不单信 debounce 后的芯片字段
 
 ## 2. 架构
@@ -97,9 +100,9 @@ MeoLaunch 三项经 `weak id<MLTaskbarAppActions> appActions` 注入（`showAbou
 
 ### 3.4b 隐藏 / 显示任务芯片（H-Plan）
 
-- 未隐藏 →「隐藏任务芯片」；已隐藏 →「显示任务芯片」。
+- 芯片右键「隐藏任务芯片」→ 该 app **立刻**从任务栏消失（含有窗芯片）。
+- 任务栏右键「显示隐藏芯片」子菜单列出已隐藏 app；选中即恢复。
 - 按 app `path` 持久化（`taskbar_hidden_chips.json`）；与钉住正交。
-- **语义**：隐藏后，全局无窗时不产出 `RunningNoWindow` / `PinnedOnly`；有窗时窗口芯片仍显示。
 - 完整设计见 [21-taskbar-hide-chip.md](./21-taskbar-hide-chip.md)。
 
 ### 3.5 MeoLaunch 子菜单

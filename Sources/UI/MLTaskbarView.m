@@ -1599,6 +1599,52 @@
     return sub;
 }
 
+- (NSString *)ml_displayNameForHiddenPath:(NSString *)path {
+    if (path.length == 0) {
+        return @"";
+    }
+    NSString *name = [[NSFileManager defaultManager] displayNameAtPath:path];
+    if (name.length == 0) {
+        name = path.lastPathComponent.stringByDeletingPathExtension;
+    }
+    if (name.length == 0) {
+        name = path;
+    }
+    return name;
+}
+
+- (NSMenu *)hiddenChipsSubmenuWithPaths:(NSArray<NSString *> *)paths {
+    NSMenu *sub = [[NSMenu alloc] initWithTitle:[MLStrings t:@"taskbar.show_hidden_chips"]];
+    if (paths.count == 0) {
+        NSMenuItem *empty = [[NSMenuItem alloc] initWithTitle:[MLStrings t:@"taskbar.hidden_chips_empty"]
+                                                       action:nil
+                                                keyEquivalent:@""];
+        empty.enabled = NO;
+        [sub addItem:empty];
+        return sub;
+    }
+    for (NSString *path in paths) {
+        if (path.length == 0) {
+            continue;
+        }
+        NSMenuItem *item =
+            [[NSMenuItem alloc] initWithTitle:[self ml_displayNameForHiddenPath:path]
+                                       action:@selector(unhideChipMenuAction:)
+                                keyEquivalent:@""];
+        item.target = self;
+        item.representedObject = path;
+        item.tag = (NSInteger)MLTaskbarMenuActionUnhideHiddenChip;
+        NSImage *icon = [[NSWorkspace sharedWorkspace] iconForFile:path];
+        if (icon) {
+            icon = [icon copy];
+            icon.size = NSMakeSize(16, 16);
+            item.image = icon;
+        }
+        [sub addItem:item];
+    }
+    return sub;
+}
+
 - (void)rightMouseDown:(NSEvent *)event {
     if (self.dragActive) {
         if ([self.delegate respondsToSelector:@selector(taskbarView:endedDragAtScreenPoint:cancelled:)]) {
@@ -1614,6 +1660,7 @@
     self.menuIndex = idx;
 
     MLTaskbarMenuFlags *flags = [[MLTaskbarMenuFlags alloc] init];
+    flags.hiddenChipPaths = @[];
     if ([self.delegate respondsToSelector:@selector(taskbarView:menuFlags:forIndex:)]) {
         [self.delegate taskbarView:self menuFlags:flags forIndex:idx];
     } else if (idx >= 0) {
@@ -1650,11 +1697,10 @@
         [menu addItem:[self menuItemWithTitle:pinTitle
                                        action:MLTaskbarMenuActionPinToggle
                                       enabled:YES]];
-        NSString *hideTitle = flags.taskChipHidden ? [MLStrings t:@"taskbar.show_chip"]
-                                                   : [MLStrings t:@"taskbar.hide_chip"];
-        [menu addItem:[self menuItemWithTitle:hideTitle
+        /* After hide, chip leaves the bar — title is always「隐藏」on visible chips. */
+        [menu addItem:[self menuItemWithTitle:[MLStrings t:@"taskbar.hide_chip"]
                                        action:MLTaskbarMenuActionHideChipToggle
-                                      enabled:flags.canToggleHideChip]];
+                                      enabled:flags.canToggleHideChip && !flags.taskChipHidden]];
         if (flags.audioMuteAvailable) {
             NSString *muteTitle = flags.audioMuted ? [MLStrings t:@"taskbar.audio.unmute"]
                                                    : [MLStrings t:@"taskbar.audio.mute"];
@@ -1664,6 +1710,15 @@
         }
         [menu addItem:[NSMenuItem separatorItem]];
     }
+
+    NSArray<NSString *> *hiddenPaths = flags.hiddenChipPaths ?: @[];
+    NSMenuItem *hiddenRoot =
+        [[NSMenuItem alloc] initWithTitle:[MLStrings t:@"taskbar.show_hidden_chips"]
+                                   action:nil
+                            keyEquivalent:@""];
+    hiddenRoot.submenu = [self hiddenChipsSubmenuWithPaths:hiddenPaths];
+    hiddenRoot.enabled = YES;
+    [menu addItem:hiddenRoot];
 
     NSMenuItem *searchToggle =
         [self menuItemWithTitle:[MLStrings t:@"taskbar.show_search_button"]
@@ -1694,6 +1749,20 @@
     self.menuIndex = -1;
     if ([self.delegate respondsToSelector:@selector(taskbarView:didSelectAction:atIndex:)]) {
         [self.delegate taskbarView:self didSelectAction:action atIndex:idx];
+    }
+}
+
+- (void)unhideChipMenuAction:(NSMenuItem *)sender {
+    self.menuIndex = -1;
+    NSString *path = nil;
+    if ([sender.representedObject isKindOfClass:[NSString class]]) {
+        path = (NSString *)sender.representedObject;
+    }
+    if (path.length == 0) {
+        return;
+    }
+    if ([self.delegate respondsToSelector:@selector(taskbarView:didSelectUnhidePath:)]) {
+        [self.delegate taskbarView:self didSelectUnhidePath:path];
     }
 }
 

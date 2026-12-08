@@ -25,11 +25,12 @@ alwaysApply: true
 5. 遵守 peek 不变量：`.cursor/rules/taskbar-peek-invariants.mdc`。
 6. 不引入第三方库；不改 `doc/00`–`doc/06` 正文（`00-overview` 索引表可以加链接）。
 7. 非用户明确要求不要 git commit / push。
-8. **有窗芯片永不因 hidden 丢弃**；仅抑制无窗时的 `RunningNoWindow` / `PinnedOnly`。
+8. **隐藏后该 path 完全不占任务栏**（含 `RunningWindow` / `RunningNoWindow` / `PinnedOnly`）。
 9. 隐藏按 app path；不新增 item kind。
+10. 恢复：任务栏右键「显示隐藏芯片」子菜单（或 Prefs）；选中即 unhide。
 
 ## 目标摘要
 
-- 右键「隐藏任务芯片」：无窗时不占任务栏；有窗仍显示窗口芯片。
-- 有窗时右键「显示任务芯片」恢复无窗占位（NoWindow / Pin）。
+- 右键「隐藏任务芯片」：该 app 芯片立刻从任务栏消失（有窗也不显示）。
+- 任务栏右键「显示隐藏芯片」列出已隐藏项；选中后恢复窗口芯片。
 - 与钉住正交；持久化 `taskbar_hidden_chips.json`。

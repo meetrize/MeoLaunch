@@ -12,9 +12,18 @@ INC=(
   -I"$ROOT/Sources/Core"
   -I"$ROOT/Sources/UI"
   -I"$ROOT/Sources/System"
+  -I"$ROOT/Sources/ThirdParty/zstd"
 )
+CFLAGS_C=(-std=c11 -O2 -Wall -Wextra "${INC[@]}")
 CFLAGS_M=(-fobjc-arc -O2 -Wall -Wextra "${INC[@]}")
-LIBS=(-framework AppKit -framework Foundation -framework ApplicationServices -framework QuartzCore -framework CoreFoundation)
+LIBS=(-lsqlite3 -framework AppKit -framework Foundation -framework ApplicationServices -framework QuartzCore -framework CoreFoundation)
+
+compile_c() {
+  local src="$1"
+  local base
+  base="$(basename "$src" .c)"
+  clang "${CFLAGS_C[@]}" -c "$src" -o "$OBJ/${base}.o"
+}
 
 compile_m() {
   local src="$1"
@@ -55,10 +64,18 @@ SYSTEM_SOURCES=(
   "$ROOT/Sources/System/MLAudioProcessSupport.m"
   "$ROOT/Sources/System/MLAudioActivityMonitor.m"
   "$ROOT/Sources/System/MLAppAudioMuteController.m"
+  "$ROOT/Sources/System/MLZedActivityMonitor.m"
+  "$ROOT/Sources/System/MLCursorActivityMonitor.m"
+  "$ROOT/Sources/System/MLZstd.m"
   "$ROOT/Sources/System/MLWindowActivationMRU.m"
 )
 
 OBJS=()
+for src in "$ROOT"/Sources/ThirdParty/zstd/*.c; do
+  [[ -f "$src" ]] || continue
+  compile_c "$src"
+  OBJS+=("$OBJ/$(basename "$src" .c).o")
+done
 for src in "${UI_SOURCES[@]}" "${SYSTEM_SOURCES[@]}"; do
   compile_m "$src"
   OBJS+=("$OBJ/$(basename "$src" .m).o")

@@ -283,19 +283,19 @@
     return NO;
 }
 
-/** H-Plan: hide idle (Pin / NoWindow) when path is hidden and has no global windows. */
-- (BOOL)shouldSuppressIdleChipForPath:(NSString *)path
-             pathsWithVisibleWindows:(NSSet<NSString *> *)pathsWithVisibleWindows {
+/** H-Plan: hidden path never occupies the taskbar (window / NoWindow / Pin). */
+- (BOOL)shouldSuppressHiddenChipForPath:(NSString *)path {
     if (path.length == 0 || !self.hideStore) {
         return NO;
     }
-    if (![self.hideStore isHidden:path]) {
-        return NO;
-    }
-    if ([self pinSet:pathsWithVisibleWindows containsPath:path]) {
-        return NO;
-    }
-    return YES;
+    return [self.hideStore isHidden:path];
+}
+
+/** Smoke / legacy alias: same as shouldSuppressHiddenChipForPath (ignores window set). */
+- (BOOL)shouldSuppressIdleChipForPath:(NSString *)path
+             pathsWithVisibleWindows:(NSSet<NSString *> *)pathsWithVisibleWindows {
+    (void)pathsWithVisibleWindows;
+    return [self shouldSuppressHiddenChipForPath:path];
 }
 
 - (MLTaskbarItem *)itemWithPath:(NSString *)path
@@ -776,6 +776,9 @@
                               : [self frontmostTrackedWindowID];
     for (MLTaskbarWindowInfo *w in uniqueWindows) {
         /* Idle-only exclusions (e.g. Finder) must not drop window chips. */
+        if ([self shouldSuppressHiddenChipForPath:w.path]) {
+            continue;
+        }
         NSString *display = [self displayNameForPath:w.path];
         NSString *title = w.title.length > 0 ? w.title : display;
         BOOL pinned = [self pinSet:pinSet containsPath:w.path];
@@ -877,8 +880,7 @@
             /* Represented as RunningNoWindow below. */
             continue;
         }
-        if ([self shouldSuppressIdleChipForPath:path
-                       pathsWithVisibleWindows:pathsWithVisibleWindows]) {
+        if ([self shouldSuppressHiddenChipForPath:path]) {
             continue;
         }
         pid_t pinPid = [self pidForPath:path snapshot:snap];
@@ -913,8 +915,7 @@
                 !(std.length > 0 && [globalNoWindowKeys containsObject:std])) {
                 return;
             }
-            if ([self shouldSuppressIdleChipForPath:path
-                           pathsWithVisibleWindows:pathsWithVisibleWindows]) {
+            if ([self shouldSuppressHiddenChipForPath:path]) {
                 return;
             }
             [queued addObject:path];

@@ -918,6 +918,7 @@
     flags.pinned = NO;
     flags.taskChipHidden = NO;
     flags.canToggleHideChip = NO;
+    flags.hiddenChipPaths = self.hideStore ? (self.hideStore.hiddenPaths ?: @[]) : @[];
     flags.audioMuteAvailable = NO;
     flags.audioMuted = NO;
     if (index < 0 || index >= (NSInteger)view.items.count) {
@@ -1519,6 +1520,14 @@
         default:
             break;
     }
+}
+
+- (void)taskbarView:(MLTaskbarView *)view didSelectUnhidePath:(NSString *)path {
+    (void)view;
+    if (path.length == 0 || !self.hideStore) {
+        return;
+    }
+    [self.hideStore unhidePath:path];
 }
 
 @end

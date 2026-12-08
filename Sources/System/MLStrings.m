@@ -221,6 +221,14 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *sTable;
             @"en" : @"Show Task Chip",
             @"zh" : @"显示任务芯片",
         },
+        @"taskbar.show_hidden_chips" : @{
+            @"en" : @"Show Hidden Chips",
+            @"zh" : @"显示隐藏芯片",
+        },
+        @"taskbar.hidden_chips_empty" : @{
+            @"en" : @"No Hidden Chips",
+            @"zh" : @"暂无隐藏芯片",
+        },
         @"taskbar.close" : @{
             @"en" : @"Close",
             @"zh" : @"关闭",
@@ -550,8 +558,8 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *sTable;
             @"zh" : @"已隐藏的任务芯片",
         },
         @"prefs.hidden_chips_hint" : @{
-            @"en" : @"Apps hidden from the taskbar when they have no windows. Select one and show it again.",
-            @"zh" : @"无窗口时不在任务栏占位的应用。选中后可重新显示。",
+            @"en" : @"Apps completely hidden from the taskbar. Select one and show it again (also via taskbar right-click).",
+            @"zh" : @"已从任务栏完全隐藏的应用。选中后可重新显示（也可在任务栏右键「显示隐藏芯片」）。",
         },
         @"prefs.hidden_chips_empty" : @{
             @"en" : @"No hidden task chips",
