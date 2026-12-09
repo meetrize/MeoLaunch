@@ -3,6 +3,16 @@
 /** Prefs / menu: clear icon RAM+disk and reload from app bundles. */
 FOUNDATION_EXPORT NSNotificationName const MLIconCacheRefreshRequestedNotification;
 
+/**
+ * Distributed notification posted by apps (e.g. scrcpy) when their runtime
+ * Dock/taskbar icon and/or window title changes. userInfo:
+ *   pid     — NSNumber (required)
+ *   pngPath — optional NSString path to a PNG file
+ *   title   — optional NSString window title for the taskbar chip
+ *   path    — optional app/executable path; resolved from pid when omitted
+ */
+FOUNDATION_EXPORT NSNotificationName const MLTaskbarRuntimeIconNotification;
+
 @interface MLIconCache : NSObject
 
 @property (nonatomic, assign) NSUInteger maxEntries; /* default 128 */
@@ -44,5 +54,16 @@ FOUNDATION_EXPORT NSNotificationName const MLIconCacheRefreshRequestedNotificati
 - (void)purgeAllCaches;
 
 - (NSUInteger)cachedCount;
+
+/**
+ * Override the icon shown for an app path (taskbar chips). Survives RAM purge
+ * until removeRuntimeIconForPath: or a new override. Image is slim-rasterized.
+ */
+- (void)setRuntimeIcon:(NSImage *)image forPath:(NSString *)path;
+
+- (void)removeRuntimeIconForPath:(NSString *)path;
+
+/** YES if a runtime override is installed for this path. */
+- (BOOL)hasRuntimeIconForPath:(NSString *)path;
 
 @end

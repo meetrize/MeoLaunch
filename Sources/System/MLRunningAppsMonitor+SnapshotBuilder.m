@@ -305,13 +305,11 @@
         }
 
         NSMutableDictionary<NSNumber *, NSString *> *titleByWid = [NSMutableDictionary dictionary];
+        NSMutableArray<NSString *> *orphanTitles = [NSMutableArray array];
         CFIndex count = CFArrayGetCount(axWindows);
         for (CFIndex i = 0; i < count; i++) {
             AXUIElementRef win = (AXUIElementRef)CFArrayGetValueAtIndex(axWindows, i);
             CGWindowID wid = [MLAXWindowHelper windowIDForAXWindow:win];
-            if (wid == 0) {
-                continue;
-            }
             CFTypeRef titleRef = NULL;
             if (AXUIElementCopyAttributeValue(win, kAXTitleAttribute, &titleRef) != kAXErrorSuccess ||
                 !titleRef) {
@@ -320,7 +318,12 @@
             if (CFGetTypeID(titleRef) == CFStringGetTypeID()) {
                 NSString *raw = [(__bridge NSString *)titleRef copy];
                 if (raw.length > 0) {
-                    titleByWid[@(wid)] = raw;
+                    if (wid != 0) {
+                        titleByWid[@(wid)] = raw;
+                    } else {
+                        /* SDL / some toolkits fail _AXUIElementGetWindow — keep title anyway. */
+                        [orphanTitles addObject:raw];
+                    }
                 }
             }
             CFRelease(titleRef);
@@ -328,11 +331,15 @@
 
         NSArray<MLTaskbarWindowInfo *> *need = needByPid[pidNum];
         NSString *appName = [self appDisplayNameForPid:pid path:need.firstObject.path];
+        NSMutableArray<MLTaskbarWindowInfo *> *stillNeed = [NSMutableArray array];
+        NSMutableSet<NSString *> *usedRaw = [NSMutableSet set];
         for (MLTaskbarWindowInfo *w in need) {
             NSString *ax = titleByWid[@(w.windowID)];
             if (ax.length == 0) {
+                [stillNeed addObject:w];
                 continue;
             }
+            [usedRaw addObject:ax];
             NSString *doc = [self preferredTaskTitleFromWindowTitle:ax appName:appName];
             if (doc.length == 0) {
                 doc = ax;
@@ -341,6 +348,68 @@
             MLTaskbarWindowInfo *cached = self.lastSeenWindows[@(w.windowID)];
             if (cached) {
                 cached.title = w.title;
+            }
+        }
+
+        if (stillNeed.count == 0) {
+            continue;
+        }
+
+        /* Fallback: wid map missed (common for SDL). Prefer a non-generic AX title. */
+        NSMutableArray<NSString *> *candidates = [NSMutableArray arrayWithArray:orphanTitles];
+        for (NSNumber *widKey in titleByWid) {
+            NSString *t = titleByWid[widKey];
+            if (t.length > 0 && ![usedRaw containsObject:t]) {
+                [candidates addObject:t];
+            }
+        }
+        NSString *best = nil;
+        for (NSString *cand in candidates) {
+            NSString *doc = [self preferredTaskTitleFromWindowTitle:cand appName:appName];
+            if (doc.length == 0) {
+                doc = cand;
+            }
+            if ([self title:doc isGenericForAppName:appName]) {
+                continue;
+            }
+            if (!best || doc.length > best.length) {
+                best = doc;
+            }
+        }
+        if (best.length == 0 && stillNeed.count == 1) {
+            /* Last resort: any AX title for the lone chip. */
+            for (NSString *cand in candidates) {
+                NSString *doc = [self preferredTaskTitleFromWindowTitle:cand appName:appName];
+                if (doc.length == 0) {
+                    doc = cand;
+                }
+                if (doc.length > 0) {
+                    best = doc;
+                    break;
+                }
+            }
+        }
+        if (best.length == 0) {
+            continue;
+        }
+        NSString *finalTitle = [self truncateTitle:best];
+        MLTaskbarWindowInfo *target = stillNeed.firstObject;
+        if (stillNeed.count > 1) {
+            /* Without a reliable wid map, only label the largest window chip. */
+            CGFloat largestArea = -1;
+            for (MLTaskbarWindowInfo *w in stillNeed) {
+                CGFloat area = w.bounds.size.width * w.bounds.size.height;
+                if (area > largestArea) {
+                    largestArea = area;
+                    target = w;
+                }
+            }
+        }
+        if (target) {
+            target.title = finalTitle;
+            MLTaskbarWindowInfo *cached = self.lastSeenWindows[@(target.windowID)];
+            if (cached) {
+                cached.title = finalTitle;
             }
         }
     }

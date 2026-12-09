@@ -780,7 +780,9 @@
             continue;
         }
         NSString *display = [self displayNameForPath:w.path];
-        NSString *title = w.title.length > 0 ? w.title : display;
+        NSString *runtimeTitle = [self runtimeTitleForPath:w.path pid:w.pid];
+        NSString *title = runtimeTitle.length > 0 ? runtimeTitle
+                        : (w.title.length > 0 ? w.title : display);
         BOOL pinned = [self pinSet:pinSet containsPath:w.path];
         NSUInteger ord = w.seenOrder;
         if (ord == 0 && w.windowID != 0) {

@@ -5,11 +5,15 @@
 NSNotificationName const MLIconCacheRefreshRequestedNotification =
     @"MLIconCacheRefreshRequestedNotification";
 
+NSNotificationName const MLTaskbarRuntimeIconNotification =
+    @"com.meetrice.meolaunch.taskbar.runtimeIcon";
+
 static const NSUInteger kMLIconLoadConcurrency = 10;
 static const NSInteger kMLIconPixelCap = 512;
 
 @interface MLIconCache ()
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSImage *> *cache;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSImage *> *runtimeIcons;
 @property (nonatomic, strong) NSMutableArray<NSString *> *lru; /* most-recent at end */
 @property (nonatomic, strong) NSMutableSet<NSString *> *inflight;
 @property (nonatomic, strong) dispatch_queue_t queue;
@@ -30,6 +34,7 @@ static const NSInteger kMLIconPixelCap = 512;
     self = [super init];
     if (self) {
         _cache = [NSMutableDictionary dictionary];
+        _runtimeIcons = [NSMutableDictionary dictionary];
         _lru = [NSMutableArray array];
         _inflight = [NSMutableSet set];
         _maxEntries = 128;
@@ -92,14 +97,30 @@ static const NSInteger kMLIconPixelCap = 512;
     }
 }
 
+- (NSString *)normalizedPath:(NSString *)path {
+    if (path.length == 0) {
+        return path;
+    }
+    return path.stringByStandardizingPath ?: path;
+}
+
 - (NSImage *)cachedIconForPath:(NSString *)path {
     if (path.length == 0) {
         return nil;
     }
+    NSString *key = [self normalizedPath:path];
     @synchronized (self.cache) {
-        NSImage *img = self.cache[path];
+        NSImage *rt = self.runtimeIcons[key];
+        if (rt) {
+            [self touchKey:key];
+            return rt;
+        }
+        NSImage *img = self.cache[key];
+        if (!img && ![key isEqualToString:path]) {
+            img = self.cache[path];
+        }
         if (img) {
-            [self touchKey:path];
+            [self touchKey:key];
         }
         return img;
     }
@@ -181,6 +202,13 @@ static const NSInteger kMLIconPixelCap = 512;
 }
 
 - (NSImage *)sourceIconForPath:(NSString *)path {
+    NSString *key = [self normalizedPath:path];
+    @synchronized (self.cache) {
+        NSImage *rt = self.runtimeIcons[key];
+        if (rt) {
+            return rt;
+        }
+    }
     NSImage *workspace = [[NSWorkspace sharedWorkspace] iconForFile:path];
     if (workspace && ![self isGenericApplicationPlaceholder:workspace]) {
         return workspace;
@@ -190,6 +218,47 @@ static const NSInteger kMLIconPixelCap = 512;
         return fromBundle;
     }
     return workspace;
+}
+
+- (void)setRuntimeIcon:(NSImage *)image forPath:(NSString *)path {
+    if (!image || path.length == 0) {
+        return;
+    }
+    NSString *key = [self normalizedPath:path];
+    CGFloat pts = [self effectiveIconPointSize];
+    CGFloat scale = [self effectiveBackingScale];
+    NSImage *slim = [self slimImageFromSource:image pointSize:pts scale:scale];
+    if (!slim) {
+        slim = image;
+    }
+    NSUInteger gen;
+    @synchronized (self.cache) {
+        self.runtimeIcons[key] = slim;
+        gen = self.loadGeneration;
+    }
+    [self storeInRAM:slim forPath:key generation:gen];
+}
+
+- (void)removeRuntimeIconForPath:(NSString *)path {
+    if (path.length == 0) {
+        return;
+    }
+    NSString *key = [self normalizedPath:path];
+    @synchronized (self.cache) {
+        [self.runtimeIcons removeObjectForKey:key];
+        [self.cache removeObjectForKey:key];
+        [self.lru removeObject:key];
+    }
+}
+
+- (BOOL)hasRuntimeIconForPath:(NSString *)path {
+    if (path.length == 0) {
+        return NO;
+    }
+    NSString *key = [self normalizedPath:path];
+    @synchronized (self.cache) {
+        return self.runtimeIcons[key] != nil;
+    }
 }
 
 #pragma mark - Slim rasterize
@@ -578,6 +647,15 @@ static const NSInteger kMLIconPixelCap = 512;
         self.loadGeneration += 1;
         [self.cache removeAllObjects];
         [self.lru removeAllObjects];
+        /* Re-seed RAM from runtime overrides so taskbar chips keep live icons. */
+        for (NSString *key in self.runtimeIcons) {
+            NSImage *img = self.runtimeIcons[key];
+            if (img) {
+                self.cache[key] = img;
+                [self.lru addObject:key];
+            }
+        }
+        [self evictIfNeeded];
     }
     @synchronized (self.inflight) {
         [self.inflight removeAllObjects];
@@ -606,6 +684,9 @@ static const NSInteger kMLIconPixelCap = 512;
 }
 
 - (void)purgeAllCaches {
+    @synchronized (self.cache) {
+        [self.runtimeIcons removeAllObjects];
+    }
     [self purge];
     [self purgeDiskCache];
 }

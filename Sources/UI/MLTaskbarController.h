@@ -55,6 +55,22 @@ typedef NS_ENUM(NSInteger, MLWindowHideMethod);
 /** Prefs: drop icon RAM and repaint bars so icons reload from apps. */
 - (void)refreshIconCachesFromApps;
 
+/**
+ * Apply a live runtime icon (Distributed Notification from apps like scrcpy).
+ * Resolves path from pid when needed, updates icon cache, repaints chips.
+ */
+- (void)applyRuntimeIconForPID:(pid_t)pid
+                          path:(NSString *)path
+                       pngPath:(NSString *)pngPath;
+
+/**
+ * Apply a live window title for taskbar chips (Distributed Notification).
+ * Prefer this over process/display name when CG/AX titles are unavailable.
+ */
+- (void)applyRuntimeTitleForPID:(pid_t)pid
+                           path:(NSString *)path
+                          title:(NSString *)title;
+
 @end
 
 #import "MLTaskbarController+Categories.h"

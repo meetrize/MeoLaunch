@@ -2,6 +2,7 @@
 
 #import "MLAudioActivityMonitor.h"
 #import "MLAppAudioMuteController.h"
+#import "MLIconCache.h"
 #import "MLMinimizeInterceptor.h"
 #import "MLRunningAppsMonitor.h"
 #import "MLTaskbarPinStore.h"
@@ -28,6 +29,8 @@
         _enabled = YES;
         _bars = [NSMutableArray array];
         _displayNameCache = [NSMutableDictionary dictionary];
+        _runtimeTitlesByPath = [NSMutableDictionary dictionary];
+        _runtimeTitlesByPid = [NSMutableDictionary dictionary];
         _fullscreenHideStreaks = [NSMutableDictionary dictionary];
         _lastStableWindowCountByScreen = [NSMutableDictionary dictionary];
         _frozenItemsByScreenID = [NSMutableDictionary dictionary];
@@ -226,6 +229,103 @@
     [self.displayNameCache removeAllObjects];
     for (MLTaskbarScreenBar *bar in self.bars) {
         [bar.barView reloadIconsFromApps];
+    }
+}
+
+- (void)applyRuntimeIconForPID:(pid_t)pid
+                          path:(NSString *)path
+                       pngPath:(NSString *)pngPath {
+    if (pngPath.length == 0 || !self.iconCache) {
+        return;
+    }
+    NSImage *image = [[NSImage alloc] initWithContentsOfFile:pngPath];
+    if (!image) {
+        NSLog(@"[MeoLaunch] runtime icon load failed: %@", pngPath);
+        return;
+    }
+
+    NSString *appPath = [self resolvedAppPathForPID:pid path:path];
+    if (appPath.length == 0) {
+        NSLog(@"[MeoLaunch] runtime icon: no path for pid %d", (int)pid);
+        return;
+    }
+
+    [self.iconCache setRuntimeIcon:image forPath:appPath];
+    NSLog(@"[MeoLaunch] runtime icon applied pid=%d path=%@", (int)pid, appPath);
+
+    /* Always repaint: layer-backed bars can keep a stale bitmap otherwise. */
+    for (MLTaskbarScreenBar *bar in self.bars) {
+        if (bar.barView.layer) {
+            bar.barView.layer.contents = nil;
+        }
+        [bar.barView setNeedsDisplay:YES];
+        [bar.barView displayIfNeeded];
+    }
+}
+
+- (NSString *)resolvedAppPathForPID:(pid_t)pid path:(NSString *)path {
+    NSString *appPath = path.stringByStandardizingPath;
+    if (appPath.length == 0 && pid > 0) {
+        NSRunningApplication *app =
+            [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+        appPath = app.bundleURL.path.stringByStandardizingPath;
+        if (appPath.length == 0) {
+            appPath = app.executableURL.path.stringByStandardizingPath;
+        }
+    }
+    return appPath;
+}
+
+- (NSString *)runtimeTitleForPath:(NSString *)path pid:(pid_t)pid {
+    NSString *std = path.stringByStandardizingPath;
+    if (std.length > 0) {
+        NSString *t = self.runtimeTitlesByPath[std];
+        if (t.length > 0) {
+            return t;
+        }
+    }
+    if (pid > 0) {
+        return self.runtimeTitlesByPid[@(pid)];
+    }
+    return nil;
+}
+
+- (void)applyRuntimeTitleForPID:(pid_t)pid
+                           path:(NSString *)path
+                          title:(NSString *)title {
+    if (title.length == 0) {
+        return;
+    }
+    NSString *appPath = [self resolvedAppPathForPID:pid path:path];
+    if (appPath.length > 0) {
+        self.runtimeTitlesByPath[appPath] = title;
+    }
+    if (pid > 0) {
+        self.runtimeTitlesByPid[@(pid)] = title;
+    }
+    NSLog(@"[MeoLaunch] runtime title applied pid=%d title=%@", (int)pid, title);
+
+    BOOL changed = NO;
+    for (MLTaskbarScreenBar *bar in self.bars) {
+        for (MLTaskbarItem *item in bar.barView.items) {
+            if (item.kind != MLTaskbarItemRunningWindow) {
+                continue;
+            }
+            BOOL match = (pid > 0 && item.pid == pid);
+            if (!match && appPath.length > 0) {
+                match = [item.path.stringByStandardizingPath isEqualToString:appPath];
+            }
+            if (!match) {
+                continue;
+            }
+            if (![item.title isEqualToString:title]) {
+                item.title = title;
+                changed = YES;
+            }
+        }
+        if (changed) {
+            [bar.barView setNeedsDisplay:YES];
+        }
     }
 }
 - (void)pinsDidChange:(NSNotification *)note {

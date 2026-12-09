@@ -27,6 +27,10 @@
 @property (nonatomic, strong, readwrite) MLWindowActivationMRU *activationMRU;
 @property (nonatomic, strong) NSMutableArray<MLTaskbarScreenBar *> *bars;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *displayNameCache;
+/** Live window titles pushed by apps (e.g. scrcpy) — key: standardized path. */
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *runtimeTitlesByPath;
+/** Same overrides keyed by pid (fallback when path missing). */
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSString *> *runtimeTitlesByPid;
 @property (nonatomic, strong) MLMinimizeInterceptor *minimizeInterceptor;
 @property (nonatomic, strong) MLZedActivityMonitor *zedActivity;
 @property (nonatomic, strong) MLCursorActivityMonitor *cursorActivity;
@@ -78,6 +82,7 @@
 
 - (void)touchActivationMRUForItem:(MLTaskbarItem *)item;
 - (void)touchActivationMRUForWindowID:(CGWindowID)wid;
+- (NSString *)runtimeTitleForPath:(NSString *)path pid:(pid_t)pid;
 - (void)pruneActivationMRUFromSnapshot;
 
 @end

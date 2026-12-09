@@ -151,6 +151,12 @@ static NSString *const kMLDidPromptAccessibilityKey = @"MLDidPromptAccessibility
                                              selector:@selector(iconCacheRefreshRequested:)
                                                  name:MLIconCacheRefreshRequestedNotification
                                                object:nil];
+    [[NSDistributedNotificationCenter defaultCenter]
+        addObserver:self
+           selector:@selector(taskbarRuntimeIconDidChange:)
+               name:MLTaskbarRuntimeIconNotification
+             object:nil
+ suspensionBehavior:NSNotificationSuspensionBehaviorDeliverImmediately];
 
     memset(&_appIndex, 0, sizeof(_appIndex));
     [self rescanApps];
@@ -419,6 +425,7 @@ static NSString *const kMLDidPromptAccessibilityKey = @"MLDidPromptAccessibility
     self.scanRefreshTimer = nil;
     [self.appScanWatcher stop];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [[NSDistributedNotificationCenter defaultCenter] removeObserver:self];
     [self.idleMemoryReclaimer stop];
     self.idleMemoryReclaimer = nil;
     [self.memoryStatus stop];
@@ -612,6 +619,42 @@ static NSString *const kMLDidPromptAccessibilityKey = @"MLDidPromptAccessibility
     [self.overlay refreshIconCachesFromApps];
     [self.taskbar refreshIconCachesFromApps];
     NSLog(@"[MeoLaunch] Icon caches refreshed from prefs");
+}
+
+- (void)taskbarRuntimeIconDidChange:(NSNotification *)note {
+    NSDictionary *info = note.userInfo;
+    if (![info isKindOfClass:[NSDictionary class]]) {
+        return;
+    }
+    pid_t pid = 0;
+    id pidVal = info[@"pid"];
+    if ([pidVal respondsToSelector:@selector(intValue)]) {
+        pid = (pid_t)[pidVal intValue];
+    }
+    NSString *pngPath = info[@"pngPath"];
+    NSString *path = info[@"path"];
+    NSString *title = info[@"title"];
+    if (pngPath && ![pngPath isKindOfClass:[NSString class]]) {
+        pngPath = nil;
+    }
+    if (path && ![path isKindOfClass:[NSString class]]) {
+        path = nil;
+    }
+    if (title && ![title isKindOfClass:[NSString class]]) {
+        title = nil;
+    }
+    if (pngPath.length == 0 && title.length == 0) {
+        return;
+    }
+    /* Deliver on main — distributed notifications may arrive off-main. */
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (pngPath.length > 0) {
+            [self.taskbar applyRuntimeIconForPID:pid path:path pngPath:pngPath];
+        }
+        if (title.length > 0) {
+            [self.taskbar applyRuntimeTitleForPID:pid path:path title:title];
+        }
+    });
 }
 
 - (void)quit:(id)sender {
