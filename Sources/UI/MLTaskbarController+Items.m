@@ -79,9 +79,25 @@
         }
     }
     for (MLTaskbarScreenBar *bar in self.bars) {
-        [self applyAudioStateOntoItemArray:bar.barView.items];
+        NSArray<MLTaskbarItem *> *shown = bar.barView.items;
+        NSMutableArray<NSNumber *> *before = [NSMutableArray arrayWithCapacity:shown.count];
+        for (MLTaskbarItem *it in shown) {
+            [before addObject:@(it.audioState)];
+        }
+        [self applyAudioStateOntoItemArray:shown];
         [self applyAudioStateOntoItemArray:bar.pendingItems];
-        [bar.barView setNeedsDisplay:YES];
+        BOOL changed = before.count != shown.count;
+        if (!changed) {
+            for (NSUInteger i = 0; i < shown.count; i++) {
+                if (before[i].integerValue != shown[i].audioState) {
+                    changed = YES;
+                    break;
+                }
+            }
+        }
+        if (changed) {
+            [bar.barView setNeedsDisplay:YES];
+        }
     }
 }
 
@@ -190,10 +206,25 @@
         }
     }
     for (MLTaskbarScreenBar *bar in self.bars) {
-        [self applyAIBusyStateOntoItemArray:bar.barView.items];
+        NSArray<MLTaskbarItem *> *shown = bar.barView.items;
+        NSMutableArray<NSNumber *> *before = [NSMutableArray arrayWithCapacity:shown.count];
+        for (MLTaskbarItem *it in shown) {
+            [before addObject:@(it.busy ? 1 : 0)];
+        }
+        [self applyAIBusyStateOntoItemArray:shown];
         [self applyAIBusyStateOntoItemArray:bar.pendingItems];
-        [bar.barView refreshBusyAnimation];
-        [bar.barView setNeedsDisplay:YES];
+        BOOL changed = before.count != shown.count;
+        if (!changed) {
+            for (NSUInteger i = 0; i < shown.count; i++) {
+                if (before[i].boolValue != shown[i].busy) {
+                    changed = YES;
+                    break;
+                }
+            }
+        }
+        if (changed) {
+            [bar.barView refreshBusyAnimation];
+        }
     }
 }
 

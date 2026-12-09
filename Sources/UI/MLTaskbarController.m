@@ -205,14 +205,25 @@
     [self.displayNameCache removeAllObjects];
 }
 - (void)purgeRebuildableCachesForMemoryPressure {
-    [self.iconCache purge];
-    [self.displayNameCache removeAllObjects];
+    /* Keep currently painted chip icons warm — full purge + reload flashes the bar. */
+    NSMutableSet<NSString *> *keep = [NSMutableSet set];
     for (MLTaskbarScreenBar *bar in self.bars) {
-        [bar.barView reloadIconsFromApps];
+        for (MLTaskbarItem *item in bar.barView.items) {
+            if (item.path.length > 0) {
+                [keep addObject:item.path];
+            }
+        }
+        for (MLTaskbarItem *item in bar.pendingItems) {
+            if (item.path.length > 0) {
+                [keep addObject:item.path];
+            }
+        }
     }
+    [self.iconCache purgeKeepingPaths:keep];
+    [self.displayNameCache removeAllObjects];
 }
 - (void)refreshIconCachesFromApps {
-    /* Invalidate Icon Services for chip paths before we re-read icons. */
+    /* Soft refresh: notify Icon Services, then replace icons in place (no blank). */
     NSMutableSet<NSString *> *paths = [NSMutableSet set];
     for (MLTaskbarScreenBar *bar in self.bars) {
         for (MLTaskbarItem *item in bar.barView.items) {
@@ -225,7 +236,6 @@
         [[NSWorkspace sharedWorkspace] noteFileSystemChanged:path];
     }
 
-    [self.iconCache purge];
     [self.displayNameCache removeAllObjects];
     for (MLTaskbarScreenBar *bar in self.bars) {
         [bar.barView reloadIconsFromApps];
@@ -253,13 +263,9 @@
     [self.iconCache setRuntimeIcon:image forPath:appPath];
     NSLog(@"[MeoLaunch] runtime icon applied pid=%d path=%@", (int)pid, appPath);
 
-    /* Always repaint: layer-backed bars can keep a stale bitmap otherwise. */
+    /* In-place repaint — do not clear layer.contents (causes a blank flash). */
     for (MLTaskbarScreenBar *bar in self.bars) {
-        if (bar.barView.layer) {
-            bar.barView.layer.contents = nil;
-        }
         [bar.barView setNeedsDisplay:YES];
-        [bar.barView displayIfNeeded];
     }
 }
 

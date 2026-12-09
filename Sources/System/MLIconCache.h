@@ -44,6 +44,20 @@ FOUNDATION_EXPORT NSNotificationName const MLTaskbarRuntimeIconNotification;
 /** Drop RAM entries only (disk thumbnails kept if enabled). */
 - (void)purge;
 
+/**
+ * Drop RAM except paths that should stay warm (e.g. currently painted taskbar chips).
+ * Avoids blank/placeholder flicker while reclaiming memory for idle icons.
+ * Runtime overrides are always kept.
+ */
+- (void)purgeKeepingPaths:(NSSet<NSString *> *)keepPaths;
+
+/**
+ * Force re-read from app/Icon Services and replace the RAM entry when ready.
+ * Old bitmap stays until the new slim icon is stored (no blank gap).
+ */
+- (void)reloadIconForPath:(NSString *)path
+                 onLoaded:(void (^)(NSString *path, NSImage *image))onLoaded;
+
 /** Remove on-disk thumbnails (no-op if diskCacheEnabled is NO). */
 - (void)purgeDiskCache;
 

@@ -36,6 +36,13 @@
 @property (nonatomic, assign) CGFloat busyAnimationPhase;
 /** External file/dir drag highlight (-1 = none). */
 @property (nonatomic, assign) NSInteger fileDropHighlightIndex;
+/**
+ * Last successfully painted icons by path. Survives icon-cache purge / soft
+ * reload so drawRect never flashes gray placeholders while new bitmaps load.
+ */
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSImage *> *paintedIcons;
+/** Visual fingerprint of current items — skip full redraw when unchanged. */
+@property (nonatomic, copy) NSString *itemsVisualSignature;
 @end
 
 @implementation MLTaskbarView
@@ -73,6 +80,8 @@
         _externalPreviewZone = MLTaskbarChipZoneNone;
         _externalInsertIndex = -1;
         _fileDropHighlightIndex = -1;
+        _paintedIcons = [NSMutableDictionary dictionary];
+        _itemsVisualSignature = @"";
         self.wantsLayer = YES;
         /* Manual wantsLayer defaults can skip drawRect on setNeedsDisplay. */
         self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
@@ -92,6 +101,85 @@
     return YES;
 }
 
+- (NSString *)ml_visualSignatureForItems:(NSArray<MLTaskbarItem *> *)items {
+    if (items.count == 0) {
+        return @"";
+    }
+    NSMutableString *sig = [NSMutableString stringWithCapacity:items.count * 48];
+    for (MLTaskbarItem *it in items) {
+        [sig appendFormat:@"%@\x1f%u\x1f%@\x1f%ld\x1f%d%d%d%d%ld\x1e",
+         it.path ?: @"",
+         (unsigned)it.windowID,
+         it.title ?: @"",
+         (long)it.kind,
+         it.pinned ? 1 : 0,
+         it.minimized ? 1 : 0,
+         it.active ? 1 : 0,
+         it.busy ? 1 : 0,
+         (long)it.audioState];
+    }
+    return sig;
+}
+
+/** Cache hit, else last painted bitmap for this path (never blank mid-refresh). */
+- (NSImage *)ml_displayIconForPath:(NSString *)path {
+    if (path.length == 0) {
+        return nil;
+    }
+    NSImage *icon = [self.iconCache cachedIconForPath:path];
+    if (icon) {
+        self.paintedIcons[path] = icon;
+        NSString *std = path.stringByStandardizingPath;
+        if (std.length > 0 && ![std isEqualToString:path]) {
+            self.paintedIcons[std] = icon;
+        }
+        return icon;
+    }
+    icon = self.paintedIcons[path];
+    if (icon) {
+        return icon;
+    }
+    NSString *std = path.stringByStandardizingPath;
+    if (std.length > 0) {
+        return self.paintedIcons[std];
+    }
+    return nil;
+}
+
+- (void)ml_rememberPaintedIcon:(NSImage *)image forPath:(NSString *)path {
+    if (!image || path.length == 0) {
+        return;
+    }
+    self.paintedIcons[path] = image;
+    NSString *std = path.stringByStandardizingPath;
+    if (std.length > 0 && ![std isEqualToString:path]) {
+        self.paintedIcons[std] = image;
+    }
+}
+
+- (void)ml_prunePaintedIconsToCurrentItems {
+    if (self.paintedIcons.count == 0) {
+        return;
+    }
+    NSMutableSet<NSString *> *live = [NSMutableSet set];
+    for (MLTaskbarItem *item in self.items) {
+        if (item.path.length == 0) {
+            continue;
+        }
+        [live addObject:item.path];
+        NSString *std = item.path.stringByStandardizingPath;
+        if (std.length > 0) {
+            [live addObject:std];
+        }
+    }
+    NSArray<NSString *> *keys = self.paintedIcons.allKeys;
+    for (NSString *key in keys) {
+        if (![live containsObject:key]) {
+            [self.paintedIcons removeObjectForKey:key];
+        }
+    }
+}
+
 - (void)prefetchIconsForCurrentItems {
     if (!self.iconCache) {
         return;
@@ -100,20 +188,25 @@
         if (item.path.length == 0) {
             continue;
         }
-        if ([self.iconCache cachedIconForPath:item.path]) {
+        NSImage *cached = [self.iconCache cachedIconForPath:item.path];
+        if (cached) {
+            [self ml_rememberPaintedIcon:cached forPath:item.path];
             continue;
         }
         __weak typeof(self) weakSelf = self;
         NSString *path = item.path;
         [self.iconCache loadIconForPath:path
                                onLoaded:^(NSString *loadedPath, NSImage *image) {
-                                   (void)image;
                                    __strong typeof(weakSelf) self = weakSelf;
-                                   if (!self) {
+                                   if (!self || !image) {
                                        return;
                                    }
+                                   [self ml_rememberPaintedIcon:image forPath:loadedPath];
                                    for (MLTaskbarItem *it in self.items) {
-                                       if ([it.path isEqualToString:loadedPath]) {
+                                       if ([it.path isEqualToString:loadedPath] ||
+                                           [it.path.stringByStandardizingPath
+                                               isEqualToString:loadedPath.stringByStandardizingPath]) {
+                                           /* Do not clear layer.contents — swap in place. */
                                            [self setNeedsDisplay:YES];
                                            break;
                                        }
@@ -123,9 +216,17 @@
 }
 
 - (void)setItems:(NSArray<MLTaskbarItem *> *)items {
-    _items = [items copy] ?: @[];
+    NSArray<MLTaskbarItem *> *next = [items copy] ?: @[];
+    NSString *sig = [self ml_visualSignatureForItems:next];
+    BOOL sameVisual = [sig isEqualToString:self.itemsVisualSignature];
+    _items = next;
+    self.itemsVisualSignature = sig;
     [self syncBusyAnimation];
-    [self setNeedsDisplay:YES];
+    [self ml_prunePaintedIconsToCurrentItems];
+    if (!sameVisual) {
+        /* Keep prior layer bitmap until drawRect finishes — no contents=nil. */
+        [self setNeedsDisplay:YES];
+    }
     [self prefetchIconsForCurrentItems];
 }
 
@@ -172,40 +273,45 @@
 }
 
 - (void)reloadIconsFromApps {
-    if (self.layer) {
-        self.layer.contents = nil;
-    }
     /*
-     * Synchronously refill RAM from app bundles, then force a paint.
-     * Async-only prefetch + setNeedsDisplay left stale layer bitmaps /
-     * Icon Services results after prefs「更新图标缓存」.
+     * Soft refresh: keep showing painted / cached icons while new slim
+     * bitmaps load, then a single setNeedsDisplay. Never clear layer.contents
+     * (that blanked the whole bar for a frame).
      */
     NSArray<MLTaskbarItem *> *items = [self.items copy];
     MLIconCache *cache = self.iconCache;
     if (!cache || items.count == 0) {
-        [self setNeedsDisplay:YES];
+        return;
+    }
+    NSMutableSet<NSString *> *paths = [NSMutableSet set];
+    for (MLTaskbarItem *item in items) {
+        if (item.path.length > 0) {
+            [paths addObject:item.path];
+        }
+    }
+    if (paths.count == 0) {
         return;
     }
     __weak typeof(self) weakSelf = self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        for (MLTaskbarItem *item in items) {
-            if (item.path.length == 0) {
-                continue;
-            }
-            (void)[cache slimIconForPath:item.path pointSize:0];
+    __block NSUInteger remaining = paths.count;
+    void (^oneDone)(NSString *, NSImage *) = ^(NSString *loadedPath, NSImage *image) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) {
+            return;
         }
-        dispatch_async(dispatch_get_main_queue(), ^{
-            __strong typeof(weakSelf) self = weakSelf;
-            if (!self) {
-                return;
-            }
-            if (self.layer) {
-                self.layer.contents = nil;
-            }
+        if (image) {
+            [self ml_rememberPaintedIcon:image forPath:loadedPath];
+        }
+        if (remaining > 0) {
+            remaining -= 1;
+        }
+        if (remaining == 0) {
             [self setNeedsDisplay:YES];
-            [self displayIfNeeded];
-        });
-    });
+        }
+    };
+    for (NSString *path in paths) {
+        [cache reloadIconForPath:path onLoaded:oneDone];
+    }
 }
 
 - (CGFloat)edgeInset {
@@ -1165,7 +1271,7 @@
                 [[NSColor colorWithCalibratedRed:0.310 green:0.498 blue:0.910 alpha:0.28] setFill];
                 [[NSBezierPath bezierPathWithRoundedRect:halo xRadius:10.0 yRadius:10.0] fill];
             }
-            NSImage *icon = [self.iconCache cachedIconForPath:item.path];
+            NSImage *icon = [self ml_displayIconForPath:item.path];
             CGFloat frac = dimmed ? 0.25 : 1.0;
             if (icon) {
                 [icon drawInRect:iconRect
@@ -1227,7 +1333,7 @@
                                      NSMinY(chip) + (NSHeight(chip) - self.iconSize) * 0.5,
                                      self.iconSize,
                                      self.iconSize);
-        NSImage *icon = [self.iconCache cachedIconForPath:item.path];
+        NSImage *icon = [self ml_displayIconForPath:item.path];
         if (icon) {
             [icon drawInRect:iconRect
                     fromRect:NSZeroRect
@@ -1284,7 +1390,7 @@
         return nil;
     }
     MLTaskbarItem *item = self.items[(NSUInteger)index];
-    NSImage *icon = [self.iconCache cachedIconForPath:item.path];
+    NSImage *icon = [self ml_displayIconForPath:item.path];
     NSImage *img = [[NSImage alloc] initWithSize:cell.size];
     [img lockFocus];
     if ([self isPinnedIconOnly:item]) {

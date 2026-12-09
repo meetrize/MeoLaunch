@@ -643,11 +643,31 @@ static const NSInteger kMLIconPixelCap = 512;
 }
 
 - (void)purge {
+    [self purgeKeepingPaths:nil];
+}
+
+- (void)purgeKeepingPaths:(NSSet<NSString *> *)keepPaths {
+    NSMutableSet<NSString *> *keep = [NSMutableSet set];
+    for (NSString *raw in keepPaths) {
+        if (raw.length == 0) {
+            continue;
+        }
+        [keep addObject:[self normalizedPath:raw]];
+    }
+
+    NSMutableDictionary<NSString *, NSImage *> *keptImages = [NSMutableDictionary dictionary];
     @synchronized (self.cache) {
+        for (NSString *key in keep) {
+            NSImage *img = self.cache[key];
+            if (!img) {
+                continue;
+            }
+            keptImages[key] = img;
+        }
         self.loadGeneration += 1;
         [self.cache removeAllObjects];
         [self.lru removeAllObjects];
-        /* Re-seed RAM from runtime overrides so taskbar chips keep live icons. */
+        /* Runtime overrides always survive. */
         for (NSString *key in self.runtimeIcons) {
             NSImage *img = self.runtimeIcons[key];
             if (img) {
@@ -655,11 +675,82 @@ static const NSInteger kMLIconPixelCap = 512;
                 [self.lru addObject:key];
             }
         }
+        for (NSString *key in keptImages) {
+            if (self.cache[key]) {
+                continue; /* runtime already wins */
+            }
+            self.cache[key] = keptImages[key];
+            [self.lru addObject:key];
+        }
         [self evictIfNeeded];
     }
     @synchronized (self.inflight) {
         [self.inflight removeAllObjects];
     }
+}
+
+- (void)reloadIconForPath:(NSString *)path
+                 onLoaded:(void (^)(NSString *path, NSImage *image))onLoaded {
+    if (path.length == 0) {
+        return;
+    }
+    NSString *key = [self normalizedPath:path];
+    /* Runtime override is authoritative — do not clobber with Workspace. */
+    @synchronized (self.cache) {
+        if (self.runtimeIcons[key]) {
+            NSImage *rt = self.runtimeIcons[key];
+            if (onLoaded) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    onLoaded(path, rt);
+                });
+            }
+            return;
+        }
+    }
+
+    NSUInteger gen;
+    @synchronized (self.cache) {
+        gen = self.loadGeneration;
+    }
+    CGFloat pointSize = [self effectiveIconPointSize];
+    CGFloat scale = [self effectiveBackingScale];
+    NSInteger pixelEdge = [self pixelEdgeForPointSize:pointSize scale:scale];
+    BOOL useDisk = self.diskCacheEnabled;
+    dispatch_semaphore_t sem = self.loadSemaphore;
+
+    dispatch_async(self.queue, ^{
+        dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+        NSImage *slim = nil;
+        @autoreleasepool {
+            /* Prefer on-disk app resources so refreshed icons are not stale. */
+            NSImage *sourceIcon = [self iconFromAppBundleAtPath:key];
+            if (!sourceIcon) {
+                sourceIcon = [[NSWorkspace sharedWorkspace] iconForFile:key];
+            }
+            slim = [self slimImageFromSource:sourceIcon pointSize:pointSize scale:scale];
+            sourceIcon = nil;
+        }
+        /* Replace only when ready — old RAM entry remains until this store. */
+        if (slim) {
+            [self storeInRAM:slim forPath:key generation:gen];
+            if (useDisk) {
+                [self scheduleDiskWrite:slim forPath:key pixelEdge:pixelEdge];
+            }
+        }
+        dispatch_semaphore_signal(sem);
+
+        if (onLoaded) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                NSUInteger cur;
+                @synchronized (self.cache) {
+                    cur = self.loadGeneration;
+                }
+                if (gen == cur) {
+                    onLoaded(path, slim ?: [self cachedIconForPath:path]);
+                }
+            });
+        }
+    });
 }
 
 - (void)purgeDiskCache {

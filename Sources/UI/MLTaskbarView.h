@@ -133,8 +133,9 @@ typedef NS_ENUM(NSInteger, MLTaskbarMenuAction) {
 @property (nonatomic, copy) NSArray<MLTaskbarItem *> *items;
 @property (nonatomic, weak) MLIconCache *iconCache;
 
-/** After icon cache purge: re-request icons for current chips and repaint.
- * (setNeedsDisplay alone does not start loadIconForPath.)
+/**
+ * Soft-refresh icons for current chips: keep prior bitmaps on screen until
+ * new slim icons are ready, then a single in-place repaint (no blank flash).
  */
 - (void)reloadIconsFromApps;
 
