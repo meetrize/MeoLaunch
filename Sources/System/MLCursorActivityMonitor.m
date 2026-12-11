@@ -1,6 +1,7 @@
 #import "MLCursorActivityMonitor.h"
 
 #import <AppKit/AppKit.h>
+#import <CoreGraphics/CoreGraphics.h>
 #import <sqlite3.h>
 #include <libproc.h>
 #include <math.h>
@@ -106,6 +107,7 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
 
 @property (copy, readwrite) NSSet<NSString *> *busyLabels;
 @property (copy, readwrite) NSSet<NSString *> *openLabels;
+@property (copy, readwrite) NSSet<NSNumber *> *busyWindowIDs;
 
 /** lowercased label -> roles (agent-exec / user / …). Scan queue only. */
 @property (nonatomic, strong) NSDictionary<NSString *, NSSet<NSString *> *> *rolesByLabel;
@@ -119,10 +121,18 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
 @property (nonatomic, copy) NSString *projectsRoot;
 @property (nonatomic, copy) NSString *agentStoresRoot;
 @property (nonatomic, copy) NSString *globalStateDB;
+@property (nonatomic, copy) NSString *workspaceStorageRoot;
+@property (nonatomic, copy) NSString *storageJSONPath;
+/** CGWindowID → lowercased workspace label (from windowsState bounds). */
+@property (nonatomic, copy) NSDictionary<NSNumber *, NSString *> *windowIDLabels;
+@property (nonatomic, assign) NSTimeInterval lastWindowMapAt;
+@property (nonatomic, assign) time_t storageJSONMtime;
 
 /** Cached composer busy labels; refreshed when state.vscdb(-wal) changes. */
 @property (nonatomic, copy) NSSet<NSString *> *composerBusyLabels;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSDictionary *> *composerInfos;
+/** workspaceId (hash) -> lowercased project label. */
+@property (nonatomic, copy) NSDictionary<NSString *, NSString *> *workspaceLabelsById;
 @property (nonatomic, assign) time_t composerDBMtime;
 @property (nonatomic, assign) off_t composerDBSize;
 @property (nonatomic, assign) time_t composerWalMtime;
@@ -136,6 +146,7 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
 
 @synthesize busyLabels = _busyLabels;
 @synthesize openLabels = _openLabels;
+@synthesize busyWindowIDs = _busyWindowIDs;
 
 - (instancetype)init {
     self = [super init];
@@ -144,12 +155,15 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
                                            DISPATCH_QUEUE_SERIAL);
         _busyLabels = [NSSet set];
         _openLabels = [NSSet set];
+        _busyWindowIDs = [NSSet set];
         _rolesByLabel = @{};
         _samples = [NSMutableDictionary dictionary];
         _agentStoreSizes = [NSMutableDictionary dictionary];
         _composerBusyLabels = [NSSet set];
         _composerInfos = [NSMutableDictionary dictionary];
+        _workspaceLabelsById = @{};
         _composerBusyUntil = [NSMutableDictionary dictionary];
+        _windowIDLabels = @{};
         _projectsRoot = MLCursorPathOverride(
             "ML_CURSOR_PROJECTS_ROOT",
             [NSHomeDirectory() stringByAppendingPathComponent:@".cursor/projects"]);
@@ -161,6 +175,14 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
             "ML_CURSOR_GLOBAL_STATE_DB",
             [NSHomeDirectory() stringByAppendingPathComponent:
                 @"Library/Application Support/Cursor/User/globalStorage/state.vscdb"]);
+        _workspaceStorageRoot = MLCursorPathOverride(
+            "ML_CURSOR_WORKSPACE_STORAGE",
+            [NSHomeDirectory() stringByAppendingPathComponent:
+                @"Library/Application Support/Cursor/User/workspaceStorage"]);
+        _storageJSONPath = MLCursorPathOverride(
+            "ML_CURSOR_STORAGE_JSON",
+            [NSHomeDirectory() stringByAppendingPathComponent:
+                @"Library/Application Support/Cursor/User/globalStorage/storage.json"]);
         _running = NO;
     }
     return self;
@@ -207,7 +229,7 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
         dispatch_source_cancel(timer);
         self.timer = nil;
     }
-    [self updateBusyLabels:[NSSet set] openLabels:[NSSet set]];
+    [self updateBusyLabels:[NSSet set] openLabels:[NSSet set] busyWindowIDs:[NSSet set]];
 }
 
 #pragma mark - Public state
@@ -217,17 +239,35 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
 }
 
 - (BOOL)isBusyForWindowTitle:(NSString *)title {
-    if (title.length == 0) {
-        return NO;
-    }
-    NSString *prefix = [self projectPrefixFromTitle:title];
-    NSString *normalized =
-        [[title stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
-            lowercaseString];
+    return [self isBusyForWindowID:0 title:title];
+}
+
+- (BOOL)isBusyForWindowID:(CGWindowID)windowID title:(NSString *)title {
     NSSet<NSString *> *busy = self.busyLabels;
     if (busy.count == 0) {
         return NO;
     }
+    if (windowID != 0 && [self.busyWindowIDs containsObject:@(windowID)]) {
+        return YES;
+    }
+    if (windowID != 0) {
+        NSString *mapped = self.windowIDLabels[@(windowID)];
+        if (mapped.length > 0 && [busy containsObject:mapped]) {
+            return YES;
+        }
+    }
+    if (title.length == 0) {
+        return NO;
+    }
+    /* Generic app name alone never maps to a project. */
+    NSString *trimmed =
+        [title stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if ([trimmed caseInsensitiveCompare:@"Cursor"] == NSOrderedSame ||
+        [trimmed caseInsensitiveCompare:@"Cursor.app"] == NSOrderedSame) {
+        return NO;
+    }
+    NSString *prefix = [self projectPrefixFromTitle:title];
+    NSString *normalized = trimmed.lowercaseString;
     if (prefix.length > 0 && [busy containsObject:prefix]) {
         return YES;
     }
@@ -291,11 +331,17 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
     return leftOK && rightOK;
 }
 
-- (void)updateBusyLabels:(NSSet<NSString *> *)busy openLabels:(NSSet<NSString *> *)open {
+- (void)updateBusyLabels:(NSSet<NSString *> *)busy
+              openLabels:(NSSet<NSString *> *)open
+           busyWindowIDs:(NSSet<NSNumber *> *)busyWindowIDs {
     NSSet<NSString *> *old = self.busyLabels;
-    BOOL changed = ![old isEqualToSet:busy];
+    NSSet<NSNumber *> *oldWids = self.busyWindowIDs;
+    NSSet<NSString *> *nextBusy = busy ?: [NSSet set];
+    NSSet<NSNumber *> *nextWids = busyWindowIDs ?: [NSSet set];
+    BOOL changed = ![old isEqualToSet:nextBusy] || ![oldWids isEqualToSet:nextWids];
     if (changed) {
-        self.busyLabels = busy ?: [NSSet set];
+        self.busyLabels = nextBusy;
+        self.busyWindowIDs = nextWids;
     }
     self.openLabels = open ?: [NSSet set];
     if (changed) {
@@ -319,10 +365,12 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
         if (apps.count == 0) {
             self.rolesByLabel = @{};
             self.composerBusyLabels = [NSSet set];
+            self.workspaceLabelsById = @{};
+            self.windowIDLabels = @{};
             [self.composerInfos removeAllObjects];
             [self.composerBusyUntil removeAllObjects];
             NSSet *empty = [NSSet set];
-            [self updateBusyLabels:empty openLabels:empty];
+            [self updateBusyLabels:empty openLabels:empty busyWindowIDs:empty];
             [self writeDebugSignalsWithOpen:empty busy:empty infos:@{}];
             return;
         }
@@ -373,7 +421,16 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
             }
         }
 
-        [self updateBusyLabels:busy openLabels:open];
+        [self refreshWindowIDLabelsIfNeededAt:now];
+        NSMutableSet<NSNumber *> *busyWids = [NSMutableSet set];
+        for (NSNumber *wid in self.windowIDLabels) {
+            NSString *label = self.windowIDLabels[wid];
+            if (label.length > 0 && [busy containsObject:label]) {
+                [busyWids addObject:wid];
+            }
+        }
+
+        [self updateBusyLabels:busy openLabels:open busyWindowIDs:busyWids];
         [self writeDebugSignalsWithOpen:open busy:busy infos:infos];
         [self pruneAt:now];
     }
@@ -392,7 +449,9 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
         self.lastGoodLabelsAt = now;
         NSMutableSet<NSString *> *open = [NSMutableSet setWithArray:roles.allKeys];
         [open unionSet:self.composerBusyLabels];
-        [self updateBusyLabels:self.busyLabels openLabels:open];
+        [self updateBusyLabels:self.busyLabels
+                    openLabels:open
+                 busyWindowIDs:self.busyWindowIDs];
         return;
     }
     /* A transient /proc read failure should not hide an open workspace. */
@@ -401,7 +460,9 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
     }
     self.rolesByLabel = @{};
     /* Keep composer-derived Busy labels visible even if env scan failed. */
-    [self updateBusyLabels:self.busyLabels openLabels:self.composerBusyLabels];
+    [self updateBusyLabels:self.busyLabels
+                openLabels:self.composerBusyLabels
+             busyWindowIDs:self.busyWindowIDs];
 }
 
 - (NSDictionary<NSString *, NSArray<NSString *> *> *)projectDirsByLabelWithOpenLabels:
@@ -583,8 +644,9 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
                              busy:(NSSet<NSString *> *)busy
                             infos:(NSDictionary<NSString *, NSDictionary *> *)infos {
     NSMutableString *out = [NSMutableString string];
-    [out appendFormat:@"# %@ open=%lu busy=%lu\n",
-                      [NSDate date], (unsigned long)open.count, (unsigned long)busy.count];
+    [out appendFormat:@"# %@ open=%lu busy=%lu busyWids=%lu\n",
+                      [NSDate date], (unsigned long)open.count, (unsigned long)busy.count,
+                      (unsigned long)self.busyWindowIDs.count];
     [out appendString:@"label\tstate\treason\tkind\tage\tside\tcandidates\troles\n"];
     NSArray<NSString *> *labels =
         [[open allObjects] sortedArrayUsingSelector:@selector(compare:)];
@@ -607,10 +669,300 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
                           (unsigned long)[info[@"candidates"] unsignedIntegerValue],
                           roleText.length ? roleText : @"-"];
     }
+    if (self.windowIDLabels.count > 0) {
+        [out appendString:@"# wid\tlabel\tbusy\n"];
+        NSArray<NSNumber *> *wids =
+            [[self.windowIDLabels allKeys] sortedArrayUsingSelector:@selector(compare:)];
+        for (NSNumber *wid in wids) {
+            NSString *label = self.windowIDLabels[wid];
+            [out appendFormat:@"%@\t%@\t%@\n",
+                              wid, label ?: @"-",
+                              [self.busyWindowIDs containsObject:wid] ? @"busy" : @"idle"];
+        }
+    }
     [out writeToFile:@"/tmp/meolaunch-cursor-signals.txt"
           atomically:YES
             encoding:NSUTF8StringEncoding
                error:NULL];
+}
+
+#pragma mark - Window bounds → label (empty-title chip mapping)
+
+static BOOL MLCursorRectsNearlyEqual(CGRect a, CGRect b) {
+    const CGFloat tol = 4.0;
+    return fabs(a.origin.x - b.origin.x) <= tol &&
+           fabs(a.origin.y - b.origin.y) <= tol &&
+           fabs(a.size.width - b.size.width) <= tol &&
+           fabs(a.size.height - b.size.height) <= tol;
+}
+
+static NSString *MLCursorBoundsKey(CGRect r) {
+    /* Quantize so near-equal windowsState / CG rects share a key. */
+    return [NSString stringWithFormat:@"%.0f,%.0f,%.0f,%.0f",
+                                      round(r.origin.x), round(r.origin.y),
+                                      round(r.size.width), round(r.size.height)];
+}
+
+- (void)refreshWindowIDLabelsIfNeededAt:(NSTimeInterval)now {
+    NSString *path = self.storageJSONPath;
+    if (path.length == 0) {
+        return;
+    }
+    struct stat st = {0};
+    BOOL hasFile = (stat(path.fileSystemRepresentation, &st) == 0);
+    BOOL changed = hasFile && st.st_mtime != self.storageJSONMtime;
+    BOOL stale = (now - self.lastWindowMapAt) >= 2.0;
+    if (!changed && !stale && self.lastWindowMapAt > 0) {
+        return;
+    }
+    if (hasFile) {
+        self.storageJSONMtime = st.st_mtime;
+    }
+    self.lastWindowMapAt = now;
+    self.windowIDLabels = [self buildWindowIDLabels];
+}
+
+- (NSDictionary<NSNumber *, NSString *> *)buildWindowIDLabels {
+    NSArray<NSDictionary *> *folderWindows = [self windowsStateFolderEntries];
+    if (folderWindows.count == 0) {
+        return @{};
+    }
+
+    NSMutableDictionary<NSString *, NSMutableArray<NSString *> *> *labelsByBoundsKey =
+        [NSMutableDictionary dictionary];
+    NSString *lastActiveLabel = nil;
+    CGRect lastActiveRect = CGRectNull;
+    for (NSDictionary *entry in folderWindows) {
+        NSString *label = entry[@"label"];
+        NSValue *rectVal = entry[@"rect"];
+        if (label.length == 0 || !rectVal) {
+            continue;
+        }
+        CGRect rect = rectVal.rectValue;
+        if (rect.size.width < 200.0 || rect.size.height < 150.0) {
+            continue;
+        }
+        NSString *key = MLCursorBoundsKey(rect);
+        NSMutableArray *arr = labelsByBoundsKey[key];
+        if (!arr) {
+            arr = [NSMutableArray array];
+            labelsByBoundsKey[key] = arr;
+        }
+        if (![arr containsObject:label]) {
+            [arr addObject:label];
+        }
+        if ([entry[@"lastActive"] boolValue]) {
+            lastActiveLabel = label;
+            lastActiveRect = rect;
+        }
+    }
+
+    NSArray<NSDictionary *> *cgWindows = [self cursorCGWindows];
+    if (cgWindows.count == 0) {
+        return @{};
+    }
+
+    NSMutableDictionary<NSNumber *, NSString *> *out = [NSMutableDictionary dictionary];
+    NSMutableArray<NSDictionary *> *ambiguous = [NSMutableArray array];
+    for (NSDictionary *win in cgWindows) {
+        NSNumber *wid = win[@"wid"];
+        NSValue *rectVal = win[@"rect"];
+        if (!wid || !rectVal) {
+            continue;
+        }
+        CGRect rect = rectVal.rectValue;
+        NSString *key = MLCursorBoundsKey(rect);
+        NSArray<NSString *> *labels = labelsByBoundsKey[key];
+        if (labels.count == 1) {
+            out[wid] = labels[0];
+        } else if (labels.count > 1) {
+            [ambiguous addObject:@{@"wid" : wid, @"rect" : rectVal, @"labels" : labels}];
+        } else {
+            /* Try near-equal against each windowsState rect when quantization misses. */
+            NSString *matched = nil;
+            NSUInteger hits = 0;
+            for (NSDictionary *entry in folderWindows) {
+                NSValue *er = entry[@"rect"];
+                NSString *label = entry[@"label"];
+                if (!er || label.length == 0) {
+                    continue;
+                }
+                if (MLCursorRectsNearlyEqual(rect, er.rectValue)) {
+                    matched = label;
+                    hits += 1;
+                }
+            }
+            if (hits == 1 && matched.length > 0) {
+                out[wid] = matched;
+            } else if (hits > 1) {
+                NSMutableArray *labs = [NSMutableArray array];
+                for (NSDictionary *entry in folderWindows) {
+                    NSValue *er = entry[@"rect"];
+                    NSString *label = entry[@"label"];
+                    if (er && label.length > 0 &&
+                        MLCursorRectsNearlyEqual(rect, er.rectValue) &&
+                        ![labs containsObject:label]) {
+                        [labs addObject:label];
+                    }
+                }
+                [ambiguous addObject:@{@"wid" : wid, @"rect" : rectVal, @"labels" : labs}];
+            }
+        }
+    }
+
+    /*
+     * Ambiguous geometry (several maximized folders share the same rect): only
+     * attach the lastActive folder to one unmatched window with that rect.
+     */
+    if (lastActiveLabel.length > 0 && !CGRectIsNull(lastActiveRect)) {
+        BOOL alreadyMapped = NO;
+        for (NSNumber *wid in out) {
+            if ([out[wid] isEqualToString:lastActiveLabel]) {
+                alreadyMapped = YES;
+                break;
+            }
+        }
+        if (!alreadyMapped) {
+            for (NSDictionary *amb in ambiguous) {
+                NSArray *labs = amb[@"labels"];
+                if (![labs containsObject:lastActiveLabel]) {
+                    continue;
+                }
+                NSNumber *wid = amb[@"wid"];
+                if (!out[wid]) {
+                    out[wid] = lastActiveLabel;
+                    break;
+                }
+            }
+            if (![out.allValues containsObject:lastActiveLabel]) {
+                for (NSDictionary *win in cgWindows) {
+                    NSNumber *wid = win[@"wid"];
+                    NSValue *rectVal = win[@"rect"];
+                    if (!wid || out[wid] || !rectVal) {
+                        continue;
+                    }
+                    if (MLCursorRectsNearlyEqual(rectVal.rectValue, lastActiveRect)) {
+                        out[wid] = lastActiveLabel;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    return out;
+}
+
+- (NSArray<NSDictionary *> *)windowsStateFolderEntries {
+    NSString *path = self.storageJSONPath;
+    if (path.length == 0) {
+        return @[];
+    }
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (data.length == 0) {
+        return @[];
+    }
+    id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    if (![obj isKindOfClass:[NSDictionary class]]) {
+        return @[];
+    }
+    NSDictionary *windowsState = [(NSDictionary *)obj objectForKey:@"windowsState"];
+    if (![windowsState isKindOfClass:[NSDictionary class]]) {
+        return @[];
+    }
+    NSMutableArray<NSDictionary *> *out = [NSMutableArray array];
+    void (^appendEntry)(NSDictionary *, BOOL) = ^(NSDictionary *win, BOOL lastActive) {
+        if (![win isKindOfClass:[NSDictionary class]]) {
+            return;
+        }
+        NSString *folder = win[@"folder"];
+        if (![folder isKindOfClass:[NSString class]]) {
+            return;
+        }
+        NSString *label = [self labelFromWorkspacePath:folder];
+        NSDictionary *ui = win[@"uiState"];
+        if (label.length == 0 || ![ui isKindOfClass:[NSDictionary class]]) {
+            return;
+        }
+        CGFloat x = [ui[@"x"] respondsToSelector:@selector(doubleValue)] ? [ui[@"x"] doubleValue] : NAN;
+        CGFloat y = [ui[@"y"] respondsToSelector:@selector(doubleValue)] ? [ui[@"y"] doubleValue] : NAN;
+        CGFloat w = [ui[@"width"] respondsToSelector:@selector(doubleValue)] ? [ui[@"width"] doubleValue] : NAN;
+        CGFloat h = [ui[@"height"] respondsToSelector:@selector(doubleValue)] ? [ui[@"height"] doubleValue] : NAN;
+        if (isnan(x) || isnan(y) || isnan(w) || isnan(h) || w < 200.0 || h < 150.0) {
+            return;
+        }
+        CGRect rect = CGRectMake(x, y, w, h);
+        [out addObject:@{
+            @"label" : label,
+            @"rect" : [NSValue valueWithRect:NSRectFromCGRect(rect)],
+            @"lastActive" : @(lastActive),
+        }];
+    };
+    id opened = windowsState[@"openedWindows"];
+    if ([opened isKindOfClass:[NSArray class]]) {
+        for (id win in (NSArray *)opened) {
+            appendEntry(win, NO);
+        }
+    }
+    id last = windowsState[@"lastActiveWindow"];
+    if ([last isKindOfClass:[NSDictionary class]]) {
+        appendEntry((NSDictionary *)last, YES);
+    }
+    return out;
+}
+
+- (NSArray<NSDictionary *> *)cursorCGWindows {
+    NSArray<NSRunningApplication *> *apps =
+        [NSRunningApplication runningApplicationsWithBundleIdentifier:MLCursorBundleIdentifier];
+    if (apps.count == 0) {
+        return @[];
+    }
+    NSMutableSet<NSNumber *> *pids = [NSMutableSet set];
+    for (NSRunningApplication *app in apps) {
+        [pids addObject:@(app.processIdentifier)];
+    }
+    CFArrayRef info = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly,
+                                                   kCGNullWindowID);
+    if (!info) {
+        return @[];
+    }
+    NSMutableArray<NSDictionary *> *out = [NSMutableArray array];
+    CFIndex count = CFArrayGetCount(info);
+    for (CFIndex i = 0; i < count; i++) {
+        CFDictionaryRef dict = (CFDictionaryRef)CFArrayGetValueAtIndex(info, i);
+        CFNumberRef pidRef = CFDictionaryGetValue(dict, kCGWindowOwnerPID);
+        int pid = 0;
+        if (!pidRef || !CFNumberGetValue(pidRef, kCFNumberIntType, &pid) ||
+            ![pids containsObject:@(pid)]) {
+            continue;
+        }
+        CFNumberRef layerRef = CFDictionaryGetValue(dict, kCGWindowLayer);
+        int layer = 0;
+        if (layerRef) {
+            CFNumberGetValue(layerRef, kCFNumberIntType, &layer);
+        }
+        if (layer != 0) {
+            continue;
+        }
+        CFDictionaryRef boundsDict = CFDictionaryGetValue(dict, kCGWindowBounds);
+        CGRect rect = CGRectZero;
+        if (!boundsDict || !CGRectMakeWithDictionaryRepresentation(boundsDict, &rect)) {
+            continue;
+        }
+        if (rect.size.width < 200.0 || rect.size.height < 150.0) {
+            continue;
+        }
+        CFNumberRef widRef = CFDictionaryGetValue(dict, kCGWindowNumber);
+        CGWindowID wid = 0;
+        if (!widRef || !CFNumberGetValue(widRef, kCFNumberIntType, (int *)&wid) || wid == 0) {
+            continue;
+        }
+        [out addObject:@{
+            @"wid" : @(wid),
+            @"rect" : [NSValue valueWithRect:NSRectFromCGRect(rect)],
+        }];
+    }
+    CFRelease(info);
+    return out;
 }
 
 #pragma mark - Composer DB (primary signal)
@@ -619,10 +971,154 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
     if (path.length == 0) {
         return nil;
     }
+    NSString *normalized = path;
+    if ([normalized hasPrefix:@"file://"]) {
+        NSURL *url = [NSURL URLWithString:normalized];
+        if (url.path.length > 0) {
+            normalized = url.path;
+        } else {
+            normalized = [normalized substringFromIndex:@"file://".length];
+        }
+    }
     NSString *trimmed =
-        [path stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/"]];
+        [normalized stringByTrimmingCharactersInSet:
+            [NSCharacterSet characterSetWithCharactersInString:@"/"]];
     NSString *last = trimmed.lastPathComponent.lowercaseString;
     return last.length > 0 ? last : nil;
+}
+
+/**
+ * Cursor 3.30+ NAL often clears composerData.workspaceIdentifier. Resolve the
+ * project label via composerHeaders.workspaceId → workspaceMetadata / workspace.json.
+ * Legacy path extract still wins when present.
+ */
+- (NSString *)labelForComposerWorkspacePath:(NSString *)pathText
+                                workspaceId:(NSString *)workspaceId
+                                labelsById:(NSDictionary<NSString *, NSString *> *)labelsById {
+    NSString *label = [self labelFromWorkspacePath:pathText];
+    if (label.length > 0) {
+        return label;
+    }
+    if (workspaceId.length == 0 ||
+        [workspaceId isEqualToString:@"empty-window"] ||
+        [workspaceId isEqualToString:@"no-workspace"]) {
+        return nil;
+    }
+    NSString *mapped = labelsById[workspaceId];
+    if (mapped.length > 0) {
+        return mapped;
+    }
+    /* Late-created workspaces may be missing from ItemTable metadata. */
+    if (self.workspaceStorageRoot.length == 0) {
+        return nil;
+    }
+    NSString *jsonPath =
+        [[self.workspaceStorageRoot stringByAppendingPathComponent:workspaceId]
+            stringByAppendingPathComponent:@"workspace.json"];
+    NSData *data = [NSData dataWithContentsOfFile:jsonPath];
+    if (data.length == 0) {
+        return nil;
+    }
+    id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    if (![obj isKindOfClass:[NSDictionary class]]) {
+        return nil;
+    }
+    NSDictionary *dict = (NSDictionary *)obj;
+    NSString *folder = nil;
+    id folderValue = dict[@"folder"];
+    if ([folderValue isKindOfClass:[NSString class]]) {
+        folder = folderValue;
+    } else {
+        id ws = dict[@"workspace"];
+        if ([ws isKindOfClass:[NSString class]]) {
+            folder = ws;
+        }
+    }
+    return [self labelFromWorkspacePath:folder];
+}
+
+- (NSDictionary<NSString *, NSString *> *)workspaceLabelsByIdFromDatabase:(sqlite3 *)db {
+    if (!db) {
+        return @{};
+    }
+    NSMutableDictionary<NSString *, NSString *> *out = [NSMutableDictionary dictionary];
+    const char *sql =
+        "SELECT value FROM ItemTable WHERE key = 'workspaceMetadata.entries' LIMIT 1";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) == SQLITE_OK) {
+        if (sqlite3_step(stmt) == SQLITE_ROW) {
+            const unsigned char *text = sqlite3_column_text(stmt, 0);
+            const void *blob = sqlite3_column_blob(stmt, 0);
+            int blobLen = sqlite3_column_bytes(stmt, 0);
+            NSData *data = nil;
+            if (text && blobLen > 0) {
+                data = [NSData dataWithBytes:text length:(NSUInteger)blobLen];
+            } else if (blob && blobLen > 0) {
+                data = [NSData dataWithBytes:blob length:(NSUInteger)blobLen];
+            }
+            if (data.length > 0) {
+                id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+                NSArray *entries = nil;
+                if ([obj isKindOfClass:[NSDictionary class]]) {
+                    id raw = [(NSDictionary *)obj objectForKey:@"entries"];
+                    if ([raw isKindOfClass:[NSArray class]]) {
+                        entries = raw;
+                    }
+                } else if ([obj isKindOfClass:[NSArray class]]) {
+                    entries = (NSArray *)obj;
+                }
+                for (id entry in entries ?: @[]) {
+                    if (![entry isKindOfClass:[NSDictionary class]]) {
+                        continue;
+                    }
+                    NSDictionary *dict = (NSDictionary *)entry;
+                    NSString *wid = dict[@"workspaceId"];
+                    if (![wid isKindOfClass:[NSString class]] || wid.length == 0) {
+                        continue;
+                    }
+                    NSString *folder = nil;
+                    id folderUri = dict[@"folderUri"];
+                    if ([folderUri isKindOfClass:[NSString class]]) {
+                        folder = folderUri;
+                    }
+                    if (folder.length == 0) {
+                        id display = dict[@"displayPath"];
+                        if ([display isKindOfClass:[NSString class]]) {
+                            folder = display;
+                        }
+                    }
+                    if (folder.length == 0) {
+                        id paths = dict[@"paths"];
+                        if ([paths isKindOfClass:[NSArray class]] &&
+                            [(NSArray *)paths count] > 0) {
+                            id first = [(NSArray *)paths firstObject];
+                            if ([first isKindOfClass:[NSDictionary class]]) {
+                                id uri = first[@"uri"];
+                                if ([uri isKindOfClass:[NSDictionary class]]) {
+                                    id p = uri[@"path"] ?: uri[@"fsPath"];
+                                    if ([p isKindOfClass:[NSString class]]) {
+                                        folder = p;
+                                    }
+                                }
+                                if (folder.length == 0) {
+                                    id dp = first[@"displayPath"];
+                                    if ([dp isKindOfClass:[NSString class]]) {
+                                        folder = dp;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    NSString *label = [self labelFromWorkspacePath:folder];
+                    if (label.length > 0) {
+                        out[wid] = label;
+                    }
+                }
+            }
+        }
+        sqlite3_finalize(stmt);
+    }
+    return out;
 }
 
 - (BOOL)jsonArrayLooksNonEmpty:(NSString *)text {
@@ -649,6 +1145,7 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
     BOOL hasWal = (stat(walPath.fileSystemRepresentation, &walSt) == 0);
     if (!hasDB) {
         self.composerBusyLabels = [NSSet set];
+        self.workspaceLabelsById = @{};
         [self.composerInfos removeAllObjects];
         return [NSSet set];
     }
@@ -689,23 +1186,52 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
     }
     sqlite3_busy_timeout(db, 80);
 
+    NSDictionary<NSString *, NSString *> *labelsById =
+        [self workspaceLabelsByIdFromDatabase:db];
+    self.workspaceLabelsById = labelsById;
+
+    /*
+     * LEFT JOIN composerHeaders: Cursor 3.30+ NAL leaves workspaceIdentifier
+     * empty on composerData; workspaceId still maps the open folder.
+     */
     const char *sql =
-        "SELECT key,"
-        " json_extract(value,'$.status'),"
-        " json_extract(value,'$.unfinishedRunAt'),"
-        " json_extract(value,'$.chatGenerationUUID'),"
-        " json_extract(value,'$.isContinuationInProgress'),"
-        " json_extract(value,'$.lastUpdatedAt'),"
-        " json_extract(value,'$.conversationCheckpointLastUpdatedAt'),"
-        " json_extract(value,'$.workspaceIdentifier.uri.path'),"
-        " json_extract(value,'$.workspaceIdentifier.uri.fsPath'),"
-        " json_extract(value,'$.generatingBubbleIds'),"
-        " json_extract(value,'$.composerId')"
-        " FROM cursorDiskKV WHERE key LIKE 'composerData:%'";
+        "SELECT c.key,"
+        " json_extract(c.value,'$.status'),"
+        " json_extract(c.value,'$.unfinishedRunAt'),"
+        " json_extract(c.value,'$.chatGenerationUUID'),"
+        " json_extract(c.value,'$.isContinuationInProgress'),"
+        " json_extract(c.value,'$.lastUpdatedAt'),"
+        " json_extract(c.value,'$.conversationCheckpointLastUpdatedAt'),"
+        " json_extract(c.value,'$.workspaceIdentifier.uri.path'),"
+        " json_extract(c.value,'$.workspaceIdentifier.uri.fsPath'),"
+        " json_extract(c.value,'$.generatingBubbleIds'),"
+        " json_extract(c.value,'$.composerId'),"
+        " h.workspaceId"
+        " FROM cursorDiskKV c"
+        " LEFT JOIN composerHeaders h"
+        "   ON h.composerId = coalesce(json_extract(c.value,'$.composerId'), substr(c.key, 14))"
+        " WHERE c.key LIKE 'composerData:%'";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
-        sqlite3_close(db);
-        return;
+        /* Older Cursor DBs without composerHeaders: fall back to KV-only. */
+        const char *legacySql =
+            "SELECT key,"
+            " json_extract(value,'$.status'),"
+            " json_extract(value,'$.unfinishedRunAt'),"
+            " json_extract(value,'$.chatGenerationUUID'),"
+            " json_extract(value,'$.isContinuationInProgress'),"
+            " json_extract(value,'$.lastUpdatedAt'),"
+            " json_extract(value,'$.conversationCheckpointLastUpdatedAt'),"
+            " json_extract(value,'$.workspaceIdentifier.uri.path'),"
+            " json_extract(value,'$.workspaceIdentifier.uri.fsPath'),"
+            " json_extract(value,'$.generatingBubbleIds'),"
+            " json_extract(value,'$.composerId'),"
+            " NULL"
+            " FROM cursorDiskKV WHERE key LIKE 'composerData:%'";
+        if (sqlite3_prepare_v2(db, legacySql, -1, &stmt, NULL) != SQLITE_OK) {
+            sqlite3_close(db);
+            return;
+        }
     }
 
     NSMutableSet<NSString *> *busy = [NSMutableSet set];
@@ -730,12 +1256,17 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
         const unsigned char *pathC = sqlite3_column_text(stmt, 7);
         const unsigned char *fsPathC = sqlite3_column_text(stmt, 8);
         const unsigned char *gensC = sqlite3_column_text(stmt, 9);
+        const unsigned char *workspaceIdC = sqlite3_column_text(stmt, 11);
 
         NSString *pathText = pathC ? [NSString stringWithUTF8String:(const char *)pathC] : nil;
         if (pathText.length == 0 && fsPathC) {
             pathText = [NSString stringWithUTF8String:(const char *)fsPathC];
         }
-        NSString *label = [self labelFromWorkspacePath:pathText];
+        NSString *workspaceId =
+            workspaceIdC ? [NSString stringWithUTF8String:(const char *)workspaceIdC] : nil;
+        NSString *label = [self labelForComposerWorkspacePath:pathText
+                                                  workspaceId:workspaceId
+                                                  labelsById:labelsById];
         if (label.length == 0) {
             continue;
         }
@@ -912,17 +1443,35 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
     }
 
     NSMutableDictionary<NSString *, NSString *> *out = [NSMutableDictionary dictionary];
+    NSDictionary<NSString *, NSString *> *labelsById =
+        self.workspaceLabelsById.count > 0 ? self.workspaceLabelsById
+                                           : [self workspaceLabelsByIdFromDatabase:db];
     const char *mapSql =
-        "SELECT json_extract(value,'$.status'),"
-        " coalesce(json_extract(value,'$.workspaceIdentifier.uri.path'),"
-        "          json_extract(value,'$.workspaceIdentifier.uri.fsPath')),"
-        " json_extract(value,'$.unfinishedRunAt'),"
-        " json_extract(value,'$.conversationCheckpointLastUpdatedAt'),"
-        " json_extract(value,'$.lastUpdatedAt')"
-        " FROM cursorDiskKV WHERE key = ?";
+        "SELECT json_extract(c.value,'$.status'),"
+        " coalesce(json_extract(c.value,'$.workspaceIdentifier.uri.path'),"
+        "          json_extract(c.value,'$.workspaceIdentifier.uri.fsPath')),"
+        " json_extract(c.value,'$.unfinishedRunAt'),"
+        " json_extract(c.value,'$.conversationCheckpointLastUpdatedAt'),"
+        " json_extract(c.value,'$.lastUpdatedAt'),"
+        " h.workspaceId"
+        " FROM cursorDiskKV c"
+        " LEFT JOIN composerHeaders h ON h.composerId = ?"
+        " WHERE c.key = ?";
     sqlite3_stmt *mapStmt = NULL;
-    if (sqlite3_prepare_v2(db, mapSql, -1, &mapStmt, NULL) != SQLITE_OK) {
-        return @{};
+    BOOL joined = (sqlite3_prepare_v2(db, mapSql, -1, &mapStmt, NULL) == SQLITE_OK);
+    if (!joined) {
+        const char *legacyMapSql =
+            "SELECT json_extract(value,'$.status'),"
+            " coalesce(json_extract(value,'$.workspaceIdentifier.uri.path'),"
+            "          json_extract(value,'$.workspaceIdentifier.uri.fsPath')),"
+            " json_extract(value,'$.unfinishedRunAt'),"
+            " json_extract(value,'$.conversationCheckpointLastUpdatedAt'),"
+            " json_extract(value,'$.lastUpdatedAt'),"
+            " NULL"
+            " FROM cursorDiskKV WHERE key = ?";
+        if (sqlite3_prepare_v2(db, legacyMapSql, -1, &mapStmt, NULL) != SQLITE_OK) {
+            return @{};
+        }
     }
     NSTimeInterval nowMs = now * 1000.0;
     NSTimeInterval activeMs = MLCursorComposerActiveWindow * 1000.0;
@@ -930,18 +1479,21 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
         NSString *key = [@"composerData:" stringByAppendingString:cid];
         sqlite3_reset(mapStmt);
         sqlite3_clear_bindings(mapStmt);
-        sqlite3_bind_text(mapStmt, 1, key.UTF8String, -1, SQLITE_TRANSIENT);
+        if (joined) {
+            sqlite3_bind_text(mapStmt, 1, cid.UTF8String, -1, SQLITE_TRANSIENT);
+            sqlite3_bind_text(mapStmt, 2, key.UTF8String, -1, SQLITE_TRANSIENT);
+        } else {
+            sqlite3_bind_text(mapStmt, 1, key.UTF8String, -1, SQLITE_TRANSIENT);
+        }
         if (sqlite3_step(mapStmt) != SQLITE_ROW) {
             continue;
         }
         const unsigned char *statusC = sqlite3_column_text(mapStmt, 0);
         const unsigned char *pathC = sqlite3_column_text(mapStmt, 1);
+        const unsigned char *workspaceIdC = sqlite3_column_text(mapStmt, 5);
         NSString *composerStatus =
             statusC ? [NSString stringWithUTF8String:(const char *)statusC] : @"";
         if ([composerStatus isEqualToString:@"completed"]) {
-            continue;
-        }
-        if (!pathC) {
             continue;
         }
         /* Prefer composers that still look mid-turn; avoid abandoned aborted rows. */
@@ -963,8 +1515,13 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
         if (!hasUnfinished && !fresh) {
             continue;
         }
-        NSString *label = [self labelFromWorkspacePath:
-            [NSString stringWithUTF8String:(const char *)pathC]];
+        NSString *pathText =
+            pathC ? [NSString stringWithUTF8String:(const char *)pathC] : nil;
+        NSString *workspaceId =
+            workspaceIdC ? [NSString stringWithUTF8String:(const char *)workspaceIdC] : nil;
+        NSString *label = [self labelForComposerWorkspacePath:pathText
+                                                  workspaceId:workspaceId
+                                                  labelsById:labelsById];
         if (label.length > 0) {
             out[label] = @"loading";
         }

@@ -131,11 +131,21 @@
 - (BOOL)isAIBusyForItemPath:(NSString *)path
                        title:(NSString *)title
                     bundleID:(NSString *)bundleID {
+    return [self isAIBusyForItemPath:path
+                               title:title
+                            bundleID:bundleID
+                            windowID:0];
+}
+
+- (BOOL)isAIBusyForItemPath:(NSString *)path
+                       title:(NSString *)title
+                    bundleID:(NSString *)bundleID
+                    windowID:(CGWindowID)windowID {
     if ([self isZedItemPath:path bundleID:bundleID]) {
         return [self.zedActivity isBusyForWindowTitle:title];
     }
     if ([self isCursorItemPath:path bundleID:bundleID]) {
-        return [self.cursorActivity isBusyForWindowTitle:title];
+        return [self.cursorActivity isBusyForWindowID:windowID title:title];
     }
     return NO;
 }
@@ -188,7 +198,7 @@
         }
         if ([self isCursorItemPath:it.path bundleID:it.bundleID]) {
             [cursorItems addObject:it];
-            it.busy = [self.cursorActivity isBusyForWindowTitle:it.title];
+            it.busy = [self.cursorActivity isBusyForWindowID:it.windowID title:it.title];
             continue;
         }
         it.busy = NO;
@@ -836,7 +846,10 @@
         chip.bundleID = [self bundleIDForItemPath:w.path fallback:w.bundleID];
         chip.audioState = [self audioStateForPID:w.pid bundleID:chip.bundleID appPath:w.path];
         chip.busy = self.aiActivityIndicatorEnabled &&
-                    [self isAIBusyForItemPath:w.path title:title bundleID:chip.bundleID];
+                    [self isAIBusyForItemPath:w.path
+                                        title:title
+                                     bundleID:chip.bundleID
+                                     windowID:w.windowID];
         [windowItems addObject:chip];
     }
 

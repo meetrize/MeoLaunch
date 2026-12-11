@@ -33,6 +33,7 @@ const MLPollOptions MLPollOptionsFast =
         _titleMaxChars = MLTaskbarTitleMaxChars;
         _pidPathMap = [NSMutableDictionary dictionary];
         _lastSeenWindows = [NSMutableDictionary dictionary];
+        _cursorWorkspaceByWid = [NSMutableDictionary dictionary];
         _softState = [[MLWindowSoftState alloc] init];
         _axRegistry = [[MLAXAppObserverRegistry alloc] init];
         _axRegistry.delegate = self;
@@ -662,13 +663,28 @@ const MLPollOptions MLPollOptionsFast =
     }
     pid_t pid = 0;
     AXUIElementGetPid(el, &pid);
-    NSString *appName = [self appDisplayNameForPid:pid path:self.pidPathMap[@(pid)]];
-    title = [self truncateTitle:[self preferredTaskTitleFromWindowTitle:title appName:appName]];
+    NSString *path = self.pidPathMap[@(pid)];
+    NSString *appName = [self appDisplayNameForPid:pid path:path];
+    MLTaskbarWindowInfo *cached = self.lastSeenWindows[@(wid)];
+    CGRect bounds = cached ? cached.bounds : CGRectZero;
+    NSString *bundleID = cached.bundleID;
+    if (bundleID.length == 0 && path.length > 0) {
+        bundleID = [[NSBundle bundleWithPath:path] bundleIdentifier];
+    }
+    if ([self isCursorAppPath:path bundleID:bundleID]) {
+        title = [self cursorNormalizedTitleFromRaw:title
+                                          windowID:wid
+                                            bounds:bounds
+                                              path:path
+                                          bundleID:bundleID];
+    } else {
+        title = [self preferredTaskTitleFromWindowTitle:title appName:appName];
+    }
+    title = [self truncateTitle:title];
     if (title.length == 0) {
         return;
     }
 
-    MLTaskbarWindowInfo *cached = self.lastSeenWindows[@(wid)];
     if (cached) {
         cached.title = title;
     }

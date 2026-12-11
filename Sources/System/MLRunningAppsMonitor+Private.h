@@ -42,6 +42,8 @@ FOUNDATION_EXPORT const MLPollOptions MLPollOptionsFast;
 @property (nonatomic, copy) NSString *lastCensusToken;
 @property (nonatomic, assign) NSTimeInterval censusBoostUntil;
 @property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSValue *> *pollAXWindowsByPid;
+/** Stable Cursor windowID → workspace folder name (survives focus changes). */
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSString *> *cursorWorkspaceByWid;
 @property (nonatomic, strong) NSTimer *focusPollTimer;
 @property (nonatomic, assign) CGWindowID lastPublishedFocusedWID;
 @property (nonatomic, assign) pid_t lastPublishedFocusedPID;
@@ -71,6 +73,14 @@ FOUNDATION_EXPORT const MLPollOptions MLPollOptionsFast;
 - (MLTaskbarWindowInfo *)copyWindowInfo:(MLTaskbarWindowInfo *)src minimized:(BOOL)minimized;
 - (NSString *)appDisplayNameForPid:(pid_t)pid path:(NSString *)path;
 - (NSString *)preferredTaskTitleFromWindowTitle:(NSString *)title appName:(NSString *)appName;
+- (BOOL)isCursorAppPath:(NSString *)path bundleID:(NSString *)bundleID;
+/** Cursor: normalize AX title to `项目 - 标签` (stable per windowID). */
+- (NSString *)cursorNormalizedTitleFromRaw:(NSString *)rawTitle
+                                  windowID:(CGWindowID)windowID
+                                    bounds:(CGRect)bounds
+                                      path:(NSString *)path
+                                  bundleID:(NSString *)bundleID;
+- (void)enrichCursorCompositeTitles:(NSMutableArray<MLTaskbarWindowInfo *> *)windows;
 - (void)beginPollAXWindowsCache;
 - (void)endPollAXWindowsCache;
 

@@ -1,6 +1,6 @@
 # Cursor AI 活动指示（任务栏芯片）
 
-实测日期：2026-11-05（本机 Cursor unified Agent UI；修复久置后首次对话漏检）。
+实测日期：2026-12-11（本机 Cursor 3.30.14 NAL；修复 `workspaceIdentifier` 为空导致漏检，并保留旧版 transcript 监测）。
 
 ## 目标
 
@@ -15,6 +15,7 @@ Cursor 正在生成回复或执行 Agent 工具时，在任务栏对应窗口芯
   - 新版 `CURSOR_LAYOUT=unifiedAgent` 下 **`agent-exec` 常驻**，不能单独当作 Busy。
 - 通过 libproc `KERN_PROCARGS2` 读取（不 spawn `ps`，不读取/记录密钥类环境变量）。
 - 项目目录：`~/.cursor/projects/<slug>/`，slug 为路径把 `/` 换成 `-`。用 `slug` 后缀 `-<label>` 匹配打开的项目名，避免项目名含 `-` 时被截断。
+- **Cursor 3.30+ NAL**：不少对话的 `composerData.workspaceIdentifier` 为空；改用 `composerHeaders.workspaceId` → `ItemTable.workspaceMetadata.entries`（或 `workspaceStorage/<id>/workspace.json`）取 folder，再取最后一级目录名作为 label。旧版仍优先读 `workspaceIdentifier.uri.path`。
 
 ## Busy 主信号：composerData（unified Agent）
 
@@ -25,6 +26,8 @@ Cursor 正在生成回复或执行 Agent 工具时，在任务栏对应窗口芯
   cursorDiskKV
     composerData:<composerId>   ← 结构字段
     bubbleId:<composerId>:…     ← 工具 bubble（可选确认）
+  composerHeaders               ← workspaceId（NAL 映射）
+  ItemTable.workspaceMetadata.entries
 ```
 
 只 `json_extract` 结构字段（`status` / `unfinishedRunAt` / `chatGenerationUUID` /
@@ -41,7 +44,7 @@ Cursor 正在生成回复或执行 Agent 工具时，在任务栏对应窗口芯
 | `bubbleId` 含 `status:"loading"` **且 createdAt ≤ 90 秒**，父 composer 未 `completed` | Busy（冷启动 / 长工具；忽略数日前残留的 loading） |
 | 以上皆无 | 再回退到 legacy transcript / 侧信道 |
 
-`workspaceIdentifier.uri.path` 的最后一级目录名（小写）映射到窗口标题前缀。`state.vscdb` / `-wal` 的 mtime/size 变化才重读；Busy 消失后保留约 3 秒 hangover。多窗口时**禁止**把 Busy 回退标到前台芯片（只允许单芯片回退）。
+项目 label：优先 `workspaceIdentifier.uri.path` / `fsPath`；为空时用 `composerHeaders.workspaceId` 映射。`state.vscdb` / `-wal` 的 mtime/size 变化才重读；Busy 消失后保留约 3 秒 hangover。多窗口时**禁止**把 Busy 回退标到前台芯片（只允许单芯片回退）。
 
 ## Busy 回退：agent transcript（legacy）
 
@@ -84,17 +87,18 @@ Cursor 正在生成回复或执行 Agent 工具时，在任务栏对应窗口芯
 
 - 只处理 bundle id `com.todesktop.230313mzl4w4u92` 的 `RunningWindow` 芯片。
 - 从窗口标题取第一个 ` - ` / ` — ` / ` – ` 之前的部分作为项目名，与 Busy label 做精确/边界匹配。
-- 匹配失败且当前栏只有一个 Cursor 芯片时，标记该芯片；多个 Cursor 芯片时退化为标记最前面的活动芯片。
+- **Cursor 3.30+**：CG/AX 标题常为空或仅 `Cursor`。额外用 `storage.json` → `windowsState.openedWindows[].uiState` 的窗口几何，匹配 `CGWindow` bounds → folder label → `busyWindowIDs`，再按 `windowID` 点亮芯片。
+- 匹配失败且当前栏只有一个 Cursor 芯片时，标记该芯片；多个 Cursor 芯片时**禁止**乱标（依赖标题或 bounds 映射）。
 
 ## 实现文件
 
-- `Sources/System/MLCursorActivityMonitor.{h,m}`：1 Hz 扫描；`state.vscdb` composer 主信号；extension-host 进程每 3 秒刷新（空结果 0.75 秒重试）；transcript 只在 size/mtime 变化时重新读 64 KB 尾部。
+- `Sources/System/MLCursorActivityMonitor.{h,m}`：1 Hz 扫描；`state.vscdb` composer 主信号（含 NAL workspaceId 映射）；extension-host 进程每 3 秒刷新（空结果 0.75 秒重试）；transcript 只在 size/mtime 变化时重新读 64 KB 尾部。
 - `Sources/UI/MLTaskbarController+Items.m`：Zed / Cursor 分别匹配，共用 `MLTaskbarItem.busy` 与转圈绘制。
 - `Sources/UI/MLTaskbarView.m`：`drawBusyOverlayForItem:`。
 
 ## 隐私
 
-只解析 `role` / `type` / `status` / `unfinishedRunAt` 等结构字段与文件时间戳；不读取、不记录、不渲染消息正文。进程扫描跳过含 `crsr_`、`api-key`、`token=`、`secret=` 等字段的字符串。
+只解析 `role` / `type` / `status` / `unfinishedRunAt` / `workspaceId` / folder 路径等结构字段与文件时间戳；不读取、不记录、不渲染消息正文。进程扫描跳过含 `crsr_`、`api-key`、`token=`、`secret=` 等字段的字符串。
 
 ## 测试
 
@@ -104,12 +108,14 @@ Cursor 正在生成回复或执行 Agent 工具时，在任务栏对应窗口芯
 ML_CURSOR_PROJECTS_ROOT=/tmp/cursor-test/projects \
 ML_CURSOR_AGENT_STORES_ROOT=/tmp/cursor-test/stores \
 ML_CURSOR_GLOBAL_STATE_DB=/tmp/cursor-test/state.vscdb \
+ML_CURSOR_WORKSPACE_STORAGE=/tmp/cursor-test/workspaceStorage \
 ./test-monitor
 ```
 
 已验证：
 
 - 真实 unified Agent 对话：`composerData.unfinishedRunAt` + 新鲜 checkpoint → Busy（即使 `agent-transcripts` 数日未更新、`status=aborted`）。
+- **Cursor 3.30.14 NAL**：`workspaceIdentifier` 为空时，经 `composerHeaders.workspaceId` + `workspaceMetadata` 映射到 `meolaunch` → Busy；旧版带 path 的 composerData 仍走原路径。
 - `User` 尾 → Busy；`turn_ended` → Idle。
 - 尾部未闭合（即使以 `}` 结尾但 JSON 不完整）→ Busy。
 - 最新 `assistant` + `agent-exec` 软安静 → Busy；补 `turn_ended` → Idle。
@@ -130,9 +136,10 @@ meolaunch	busy	composer-unfinished	aborted	3s	0	1	agent-exec+user
 - `state=busy` 但芯片不转 → 窗口标题映射问题。
 - `state=idle` 但 Cursor 正在工作 → 检测逻辑/信号路径问题。
 - `reason=composer-*` → 走新主信号；`transcript` → legacy JSONL。
-- `open` 为空 → extension-host 的 `CURSOR_WORKSPACE_LABEL` 与 composer 路径都没读到。
+- `open` 为空 → extension-host 的 `CURSOR_WORKSPACE_LABEL` 与 composer 路径/`workspaceId` 都没读到。
+- MeoLaunch 行 `kind=none` + `candidates=0` 且 composer 正在跑 → 多半是 workspace 映射失败（查 `composerHeaders` / `workspaceMetadata`）。
 
 ## 限制
 
-- 多根 workspace / 自定义 workspace 名称与 slug 不一致时，可能无法把 transcript 映射到窗口；composer 路径映射对单文件夹项目正常。
+- 多根 workspace / 自定义 workspace 名称与 slug 不一致时，可能无法把 transcript 映射到窗口；composer 路径 / workspaceId 映射对单文件夹项目正常。
 - Cursor 升级若改变 `composerData` / transcript 结构，会安全退回 Idle，不会误报 Busy。

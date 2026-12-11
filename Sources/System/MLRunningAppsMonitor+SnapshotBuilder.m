@@ -4,6 +4,7 @@
 #import "MLScreenGeometry.h"
 
 #import <ApplicationServices/ApplicationServices.h>
+#include <sys/stat.h>
 
 @implementation MLRunningAppsMonitor (SnapshotBuilder)
 
@@ -224,6 +225,423 @@
         }
     }
     return t;
+}
+
+#pragma mark - Cursor composite titles (workspace + tab)
+
+- (BOOL)isCursorAppPath:(NSString *)path bundleID:(NSString *)bundleID {
+    if ([bundleID isEqualToString:@"com.todesktop.230313mzl4w4u92"]) {
+        return YES;
+    }
+    if (path.length == 0) {
+        return NO;
+    }
+    if ([[path lastPathComponent] isEqualToString:@"Cursor.app"]) {
+        return YES;
+    }
+    return [[[NSBundle bundleWithPath:path] bundleIdentifier]
+        isEqualToString:@"com.todesktop.230313mzl4w4u92"];
+}
+
+- (NSString *)cursorStorageJSONPath {
+    const char *override = getenv("ML_CURSOR_STORAGE_JSON");
+    if (override && override[0] != '\0') {
+        return @(override);
+    }
+    return [NSHomeDirectory() stringByAppendingPathComponent:
+        @"Library/Application Support/Cursor/User/globalStorage/storage.json"];
+}
+
+- (NSString *)cursorWorkspaceDisplayNameFromFolderURI:(NSString *)folder {
+    if (folder.length == 0) {
+        return nil;
+    }
+    NSString *path = folder;
+    if ([path hasPrefix:@"file://"]) {
+        NSURL *url = [NSURL URLWithString:path];
+        path = url.path.length > 0 ? url.path : [path substringFromIndex:@"file://".length];
+    }
+    path = [path stringByTrimmingCharactersInSet:
+        [NSCharacterSet characterSetWithCharactersInString:@"/"]];
+    NSString *last = path.lastPathComponent;
+    return last.length > 0 ? last : nil;
+}
+
+/**
+ * windowsState folder entries: { name, rect, lastActive }. Cached a few seconds /
+ * until storage.json mtime changes. Cursor 3.30 often leaves CG/AX title as the
+ * tab only — chip text needs the workspace folder name prepended.
+ */
+- (NSArray<NSDictionary *> *)cursorWindowsStateFolderEntries {
+    static NSArray<NSDictionary *> *cached = nil;
+    static time_t cachedMtime = 0;
+    static NSTimeInterval cachedAt = 0;
+    NSString *path = [self cursorStorageJSONPath];
+    struct stat st = {0};
+    BOOL hasFile = (stat(path.fileSystemRepresentation, &st) == 0);
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    if (cached && hasFile && st.st_mtime == cachedMtime && (now - cachedAt) < 2.0) {
+        return cached;
+    }
+    if (cached && !hasFile && (now - cachedAt) < 2.0) {
+        return cached;
+    }
+    cachedAt = now;
+    cachedMtime = hasFile ? st.st_mtime : 0;
+    if (!hasFile) {
+        cached = @[];
+        return cached;
+    }
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (data.length == 0) {
+        cached = @[];
+        return cached;
+    }
+    id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    if (![obj isKindOfClass:[NSDictionary class]]) {
+        cached = @[];
+        return cached;
+    }
+    NSDictionary *windowsState = [(NSDictionary *)obj objectForKey:@"windowsState"];
+    if (![windowsState isKindOfClass:[NSDictionary class]]) {
+        cached = @[];
+        return cached;
+    }
+    NSMutableArray<NSDictionary *> *out = [NSMutableArray array];
+    void (^appendEntry)(NSDictionary *, BOOL) = ^(NSDictionary *win, BOOL lastActive) {
+        if (![win isKindOfClass:[NSDictionary class]]) {
+            return;
+        }
+        NSString *folder = win[@"folder"];
+        NSString *name = [self cursorWorkspaceDisplayNameFromFolderURI:folder];
+        NSDictionary *ui = win[@"uiState"];
+        if (name.length == 0 || ![ui isKindOfClass:[NSDictionary class]]) {
+            return;
+        }
+        id xObj = ui[@"x"];
+        id yObj = ui[@"y"];
+        id wObj = ui[@"width"];
+        id hObj = ui[@"height"];
+        if (![xObj respondsToSelector:@selector(doubleValue)] ||
+            ![yObj respondsToSelector:@selector(doubleValue)] ||
+            ![wObj respondsToSelector:@selector(doubleValue)] ||
+            ![hObj respondsToSelector:@selector(doubleValue)]) {
+            return;
+        }
+        CGFloat w = [wObj doubleValue];
+        CGFloat h = [hObj doubleValue];
+        if (w < 200.0 || h < 150.0) {
+            return;
+        }
+        CGRect rect = CGRectMake([xObj doubleValue], [yObj doubleValue], w, h);
+        [out addObject:@{
+            @"name" : name,
+            @"rect" : [NSValue valueWithRect:NSRectFromCGRect(rect)],
+            @"lastActive" : @(lastActive),
+        }];
+    };
+    id opened = windowsState[@"openedWindows"];
+    if ([opened isKindOfClass:[NSArray class]]) {
+        for (id win in (NSArray *)opened) {
+            appendEntry(win, NO);
+        }
+    }
+    id last = windowsState[@"lastActiveWindow"];
+    if ([last isKindOfClass:[NSDictionary class]]) {
+        appendEntry((NSDictionary *)last, YES);
+    }
+    cached = [out copy];
+    return cached;
+}
+
+- (NSArray<NSString *> *)cursorKnownWorkspaceNames {
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    for (NSDictionary *entry in [self cursorWindowsStateFolderEntries]) {
+        NSString *name = entry[@"name"];
+        if (name.length > 0 && ![names containsObject:name]) {
+            [names addObject:name];
+        }
+    }
+    /* Prefer longer names first so "meobrowser" wins over accidental short hits. */
+    [names sortUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        if (a.length == b.length) {
+            return [a caseInsensitiveCompare:b];
+        }
+        return a.length > b.length ? NSOrderedAscending : NSOrderedDescending;
+    }];
+    return names;
+}
+
+/** Unique windowsState geometry → folder name. Never uses frontmost/lastActive. */
+- (NSString *)cursorUniqueWorkspaceNameForBounds:(CGRect)bounds {
+    if (bounds.size.width < 200.0 || bounds.size.height < 150.0) {
+        return nil;
+    }
+    const CGFloat tol = 4.0;
+    NSMutableArray<NSString *> *hits = [NSMutableArray array];
+    for (NSDictionary *entry in [self cursorWindowsStateFolderEntries]) {
+        NSValue *rectVal = entry[@"rect"];
+        NSString *name = entry[@"name"];
+        if (!rectVal || name.length == 0) {
+            continue;
+        }
+        CGRect r = NSRectToCGRect(rectVal.rectValue);
+        if (fabs(r.origin.x - bounds.origin.x) <= tol &&
+            fabs(r.origin.y - bounds.origin.y) <= tol &&
+            fabs(r.size.width - bounds.size.width) <= tol &&
+            fabs(r.size.height - bounds.size.height) <= tol) {
+            if (![hits containsObject:name]) {
+                [hits addObject:name];
+            }
+        }
+    }
+    return hits.count == 1 ? hits[0] : nil;
+}
+
+/**
+ * Cursor AX titles are usually already `tab — workspace` or `workspace - tab`.
+ * Parse against known folder names — stable per window, no focus heuristics.
+ * Returns YES when workspace is identified.
+ */
+- (BOOL)cursorParseRawTitle:(NSString *)raw
+                 knownNames:(NSArray<NSString *> *)knownNames
+                 workspace:(NSString * _Nullable * _Nonnull)outWorkspace
+                       tab:(NSString * _Nullable * _Nonnull)outTab {
+    NSString *title =
+        [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (title.length == 0 || knownNames.count == 0) {
+        if (outWorkspace) {
+            *outWorkspace = nil;
+        }
+        if (outTab) {
+            *outTab = title;
+        }
+        return NO;
+    }
+    for (NSString *name in knownNames) {
+        if ([title caseInsensitiveCompare:name] == NSOrderedSame) {
+            if (outWorkspace) {
+                *outWorkspace = name;
+            }
+            if (outTab) {
+                *outTab = @"";
+            }
+            return YES;
+        }
+    }
+    NSArray<NSString *> *seps = @[ @" — ", @" – ", @" - ", @" | " ];
+    for (NSString *name in knownNames) {
+        for (NSString *sep in seps) {
+            NSString *suffix = [sep stringByAppendingString:name];
+            if (title.length > suffix.length &&
+                ([title hasSuffix:suffix] ||
+                 [title.lowercaseString hasSuffix:suffix.lowercaseString])) {
+                NSString *front = [[title substringToIndex:title.length - suffix.length]
+                    stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+                if (outWorkspace) {
+                    *outWorkspace = name;
+                }
+                if (outTab) {
+                    *outTab = front;
+                }
+                return YES;
+            }
+            NSString *prefix = [name stringByAppendingString:sep];
+            if (title.length > prefix.length &&
+                ([title hasPrefix:prefix] ||
+                 [title.lowercaseString hasPrefix:prefix.lowercaseString])) {
+                NSString *rest = [[title substringFromIndex:prefix.length]
+                    stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+                if (outWorkspace) {
+                    *outWorkspace = name;
+                }
+                if (outTab) {
+                    *outTab = rest;
+                }
+                return YES;
+            }
+        }
+    }
+    if (outWorkspace) {
+        *outWorkspace = nil;
+    }
+    if (outTab) {
+        *outTab = title;
+    }
+    return NO;
+}
+
+- (NSString *)cursorComposeWorkspace:(NSString *)workspace tab:(NSString *)tab {
+    NSString *ws =
+        [workspace stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSString *t =
+        [tab stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if ([self title:t isGenericForAppName:@"Cursor"]) {
+        t = @"";
+    }
+    if (ws.length == 0) {
+        return t;
+    }
+    if (t.length == 0 || [t caseInsensitiveCompare:ws] == NSOrderedSame) {
+        return ws;
+    }
+    return [NSString stringWithFormat:@"%@ - %@", ws, t];
+}
+
+- (NSDictionary<NSNumber *, NSString *> *)cursorAXWindowTitlesByWIDForPID:(pid_t)pid {
+    CFArrayRef axWindows = [self axWindowsArrayForPID:pid];
+    if (!axWindows) {
+        return @{};
+    }
+    NSMutableDictionary<NSNumber *, NSString *> *out = [NSMutableDictionary dictionary];
+    CFIndex count = CFArrayGetCount(axWindows);
+    for (CFIndex i = 0; i < count; i++) {
+        AXUIElementRef win = (AXUIElementRef)CFArrayGetValueAtIndex(axWindows, i);
+        CGWindowID wid = [MLAXWindowHelper windowIDForAXWindow:win];
+        if (wid == 0) {
+            continue;
+        }
+        NSString *title = nil;
+        if ([MLAXWindowHelper copyStringAttribute:kAXTitleAttribute fromElement:win into:&title] &&
+            title.length > 0) {
+            out[@(wid)] = title;
+        }
+    }
+    return out;
+}
+
+/**
+ * Build chip title for one Cursor window.
+ * Priority:
+ *  1) Parse this window's own AX title (`tab — project` / `project - tab`)
+ *  2) Sticky windowID → workspace cache (never steal from another window)
+ *  3) Unique bounds → folder (only when unambiguous)
+ * Never uses frontmost / lastActive — those reshuffle titles on chip click.
+ */
+- (NSString *)cursorNormalizedTitleFromRaw:(NSString *)rawTitle
+                                  windowID:(CGWindowID)windowID
+                                    bounds:(CGRect)bounds
+                                      path:(NSString *)path
+                                  bundleID:(NSString *)bundleID {
+    if (![self isCursorAppPath:path bundleID:bundleID]) {
+        return rawTitle ?: @"";
+    }
+    NSString *raw = [self preferredTaskTitleFromWindowTitle:rawTitle ?: @"" appName:@"Cursor"];
+    NSArray<NSString *> *known = [self cursorKnownWorkspaceNames];
+    NSString *workspace = nil;
+    NSString *tab = nil;
+    BOOL parsed = [self cursorParseRawTitle:raw
+                                 knownNames:known
+                                 workspace:&workspace
+                                       tab:&tab];
+    if (parsed && workspace.length > 0 && windowID != 0) {
+        self.cursorWorkspaceByWid[@(windowID)] = workspace;
+    } else if (windowID != 0) {
+        NSString *sticky = self.cursorWorkspaceByWid[@(windowID)];
+        if (sticky.length > 0) {
+            workspace = sticky;
+            tab = raw.length > 0 ? raw : tab;
+            /* If raw still embeds a (possibly different) known suffix/prefix, re-parse tab only. */
+            NSString *parsedWs = nil;
+            NSString *parsedTab = nil;
+            if ([self cursorParseRawTitle:raw knownNames:known workspace:&parsedWs tab:&parsedTab]) {
+                if (parsedWs.length > 0 &&
+                    [parsedWs caseInsensitiveCompare:sticky] == NSOrderedSame) {
+                    tab = parsedTab;
+                } else if (parsedWs.length == 0) {
+                    tab = parsedTab.length ? parsedTab : raw;
+                } else {
+                    /* Title clearly names another workspace — trust parse, refresh sticky. */
+                    workspace = parsedWs;
+                    tab = parsedTab;
+                    self.cursorWorkspaceByWid[@(windowID)] = parsedWs;
+                }
+            }
+        } else {
+            NSString *unique = [self cursorUniqueWorkspaceNameForBounds:bounds];
+            if (unique.length > 0) {
+                workspace = unique;
+                tab = raw;
+                self.cursorWorkspaceByWid[@(windowID)] = unique;
+                NSString *parsedWs = nil;
+                NSString *parsedTab = nil;
+                if ([self cursorParseRawTitle:raw
+                                   knownNames:known
+                                   workspace:&parsedWs
+                                         tab:&parsedTab] &&
+                    parsedWs.length > 0 &&
+                    [parsedWs caseInsensitiveCompare:unique] == NSOrderedSame) {
+                    tab = parsedTab;
+                }
+            } else {
+                tab = raw;
+            }
+        }
+    } else {
+        tab = raw;
+    }
+    return [self cursorComposeWorkspace:workspace tab:tab] ?: @"";
+}
+
+- (void)enrichCursorCompositeTitles:(NSMutableArray<MLTaskbarWindowInfo *> *)windows {
+    if (windows.count == 0) {
+        return;
+    }
+    BOOL axOK = AXIsProcessTrusted();
+    NSMutableDictionary<NSNumber *, NSDictionary<NSNumber *, NSString *> *> *titlesByPid =
+        [NSMutableDictionary dictionary];
+    NSMutableString *debug = [NSMutableString string];
+    [debug appendFormat:@"# %@ ax=%d\n", [NSDate date], axOK ? 1 : 0];
+
+    for (MLTaskbarWindowInfo *w in windows) {
+        if (![self isCursorAppPath:w.path bundleID:w.bundleID]) {
+            continue;
+        }
+        NSString *raw = w.title;
+        if (axOK && w.pid > 0 && w.windowID != 0) {
+            NSDictionary<NSNumber *, NSString *> *byWid = titlesByPid[@(w.pid)];
+            if (!byWid) {
+                byWid = [self cursorAXWindowTitlesByWIDForPID:w.pid];
+                titlesByPid[@(w.pid)] = byWid ?: @{};
+            }
+            NSString *ax = byWid[@(w.windowID)];
+            if (ax.length > 0) {
+                raw = ax;
+            }
+        }
+        NSString *composed = [self cursorNormalizedTitleFromRaw:raw
+                                                       windowID:w.windowID
+                                                         bounds:w.bounds
+                                                           path:w.path
+                                                       bundleID:w.bundleID];
+        NSString *sticky = w.windowID != 0 ? self.cursorWorkspaceByWid[@(w.windowID)] : nil;
+        if (composed.length == 0) {
+            [debug appendFormat:@"wid=%u raw=%@ sticky=%@ => (empty)\n",
+                                (unsigned)w.windowID,
+                                raw.length ? raw : @"-",
+                                sticky.length ? sticky : @"-"];
+            continue;
+        }
+        NSString *truncated = [self truncateTitle:composed];
+        [debug appendFormat:@"wid=%u raw=%@ sticky=%@ => %@\n",
+                            (unsigned)w.windowID,
+                            raw.length ? raw : @"-",
+                            sticky.length ? sticky : @"-",
+                            truncated];
+        if (![truncated isEqualToString:w.title]) {
+            w.title = truncated;
+            MLTaskbarWindowInfo *cached = self.lastSeenWindows[@(w.windowID)];
+            if (cached && w.windowID != 0) {
+                cached.title = truncated;
+            }
+        }
+    }
+    if (debug.length > 2) {
+        [debug writeToFile:@"/tmp/meolaunch-cursor-titles.txt"
+                atomically:YES
+                  encoding:NSUTF8StringEncoding
+                     error:NULL];
+    }
 }
 - (void)beginPollAXWindowsCache {
     [self endPollAXWindowsCache];
@@ -1124,6 +1542,7 @@
             continue;
         }
         [self.lastSeenWindows removeObjectForKey:key];
+        [self.cursorWorkspaceByWid removeObjectForKey:key];
     }
 }
 - (void)pollWindows {
@@ -1164,6 +1583,7 @@
 
     if ((options & MLPollOptionSkipTitleEnrich) == 0) {
         [self enrichTitlesFromAccessibility:windows];
+        [self enrichCursorCompositeTitles:windows];
     }
 
     [self rememberOnScreenWindows:windows];
@@ -1206,6 +1626,7 @@
         [self appendMinimizedWindowsFromAccessibility:windows withWindows:withWindows cap:cap];
         if ((options & MLPollOptionSkipTitleEnrich) == 0) {
             [self enrichTitlesFromAccessibility:windows];
+            [self enrichCursorCompositeTitles:windows];
         }
     }
 
