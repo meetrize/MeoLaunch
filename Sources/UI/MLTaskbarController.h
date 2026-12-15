@@ -66,9 +66,16 @@ typedef NS_ENUM(NSInteger, MLWindowHideMethod);
 /**
  * Apply a live window title for taskbar chips (Distributed Notification).
  * Prefer this over process/display name when CG/AX titles are unavailable.
+ * Scoped to pid (and optional windowID) so multiple instances of the same
+ * .app keep independent titles.
  */
 - (void)applyRuntimeTitleForPID:(pid_t)pid
                            path:(NSString *)path
+                          title:(NSString *)title;
+
+- (void)applyRuntimeTitleForPID:(pid_t)pid
+                           path:(NSString *)path
+                       windowID:(CGWindowID)windowID
                           title:(NSString *)title;
 
 @end

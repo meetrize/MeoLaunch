@@ -634,6 +634,11 @@ static NSString *const kMLDidPromptAccessibilityKey = @"MLDidPromptAccessibility
     NSString *pngPath = info[@"pngPath"];
     NSString *path = info[@"path"];
     NSString *title = info[@"title"];
+    CGWindowID windowID = 0;
+    id widVal = info[@"windowID"];
+    if ([widVal respondsToSelector:@selector(unsignedIntValue)]) {
+        windowID = (CGWindowID)[widVal unsignedIntValue];
+    }
     if (pngPath && ![pngPath isKindOfClass:[NSString class]]) {
         pngPath = nil;
     }
@@ -652,7 +657,10 @@ static NSString *const kMLDidPromptAccessibilityKey = @"MLDidPromptAccessibility
             [self.taskbar applyRuntimeIconForPID:pid path:path pngPath:pngPath];
         }
         if (title.length > 0) {
-            [self.taskbar applyRuntimeTitleForPID:pid path:path title:title];
+            [self.taskbar applyRuntimeTitleForPID:pid
+                                            path:path
+                                        windowID:windowID
+                                           title:title];
         }
     });
 }

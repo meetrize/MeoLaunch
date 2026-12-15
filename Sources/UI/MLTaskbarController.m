@@ -283,15 +283,17 @@
 }
 
 - (NSString *)runtimeTitleForPath:(NSString *)path pid:(pid_t)pid {
-    NSString *std = path.stringByStandardizingPath;
-    if (std.length > 0) {
-        NSString *t = self.runtimeTitlesByPath[std];
-        if (t.length > 0) {
-            return t;
+    // Prefer per-process title so multiple windows of the same .app
+    // (e.g. 小米手机) keep independent names.
+    if (pid > 0) {
+        NSString *byPid = self.runtimeTitlesByPid[@(pid)];
+        if (byPid.length > 0) {
+            return byPid;
         }
     }
-    if (pid > 0) {
-        return self.runtimeTitlesByPid[@(pid)];
+    NSString *std = path.stringByStandardizingPath;
+    if (std.length > 0) {
+        return self.runtimeTitlesByPath[std];
     }
     return nil;
 }
@@ -299,17 +301,26 @@
 - (void)applyRuntimeTitleForPID:(pid_t)pid
                            path:(NSString *)path
                           title:(NSString *)title {
+    [self applyRuntimeTitleForPID:pid path:path windowID:0 title:title];
+}
+
+- (void)applyRuntimeTitleForPID:(pid_t)pid
+                           path:(NSString *)path
+                       windowID:(CGWindowID)windowID
+                          title:(NSString *)title {
     if (title.length == 0) {
         return;
     }
     NSString *appPath = [self resolvedAppPathForPID:pid path:path];
-    if (appPath.length > 0) {
-        self.runtimeTitlesByPath[appPath] = title;
-    }
+    // Only fall back to path-keyed title when PID is unknown. Path-keyed
+    // titles would rewrite every chip of the same .app bundle.
     if (pid > 0) {
         self.runtimeTitlesByPid[@(pid)] = title;
+    } else if (appPath.length > 0) {
+        self.runtimeTitlesByPath[appPath] = title;
     }
-    NSLog(@"[MeoLaunch] runtime title applied pid=%d title=%@", (int)pid, title);
+    NSLog(@"[MeoLaunch] runtime title applied pid=%d wid=%u title=%@",
+          (int)pid, (unsigned)windowID, title);
 
     BOOL changed = NO;
     for (MLTaskbarScreenBar *bar in self.bars) {
@@ -317,9 +328,14 @@
             if (item.kind != MLTaskbarItemRunningWindow) {
                 continue;
             }
-            BOOL match = (pid > 0 && item.pid == pid);
-            if (!match && appPath.length > 0) {
-                match = [item.path.stringByStandardizingPath isEqualToString:appPath];
+            BOOL match = NO;
+            if (windowID != 0 && item.windowID != 0) {
+                match = (item.windowID == windowID);
+            } else if (pid > 0) {
+                match = (item.pid == pid);
+            } else if (appPath.length > 0) {
+                match = [item.path.stringByStandardizingPath
+                    isEqualToString:appPath];
             }
             if (!match) {
                 continue;

@@ -6,10 +6,11 @@ FOUNDATION_EXPORT NSNotificationName const MLIconCacheRefreshRequestedNotificati
 /**
  * Distributed notification posted by apps (e.g. scrcpy) when their runtime
  * Dock/taskbar icon and/or window title changes. userInfo:
- *   pid     — NSNumber (required)
- *   pngPath — optional NSString path to a PNG file
- *   title   — optional NSString window title for the taskbar chip
- *   path    — optional app/executable path; resolved from pid when omitted
+ *   pid      — NSNumber (required)
+ *   pngPath  — optional NSString path to a PNG file
+ *   title    — optional NSString window title for the taskbar chip
+ *   path     — optional app/executable path; resolved from pid when omitted
+ *   windowID — optional NSNumber (CGWindowID) to scope title to one window
  */
 FOUNDATION_EXPORT NSNotificationName const MLTaskbarRuntimeIconNotification;
 
