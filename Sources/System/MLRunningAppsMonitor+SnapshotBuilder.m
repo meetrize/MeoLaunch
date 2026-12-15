@@ -252,6 +252,15 @@
         @"Library/Application Support/Cursor/User/globalStorage/storage.json"];
 }
 
+- (NSString *)cursorWorkspaceStorageRoot {
+    const char *override = getenv("ML_CURSOR_WORKSPACE_STORAGE");
+    if (override && override[0] != '\0') {
+        return @(override);
+    }
+    return [NSHomeDirectory() stringByAppendingPathComponent:
+        @"Library/Application Support/Cursor/User/workspaceStorage"];
+}
+
 - (NSString *)cursorWorkspaceDisplayNameFromFolderURI:(NSString *)folder {
     if (folder.length == 0) {
         return nil;
@@ -260,11 +269,51 @@
     if ([path hasPrefix:@"file://"]) {
         NSURL *url = [NSURL URLWithString:path];
         path = url.path.length > 0 ? url.path : [path substringFromIndex:@"file://".length];
+    } else if ([path hasPrefix:@"vscode-remote://"] || [path containsString:@"://"]) {
+        /* remote URI — last path segment after decoding */
+        NSString *decoded =
+            [path stringByRemovingPercentEncoding] ?: path;
+        path = decoded;
     }
     path = [path stringByTrimmingCharactersInSet:
         [NSCharacterSet characterSetWithCharactersInString:@"/"]];
     NSString *last = path.lastPathComponent;
     return last.length > 0 ? last : nil;
+}
+
+/**
+ * Cached storage.json root object. Cursor 3.30 often leaves openedWindows empty
+ * and only fills lastActiveWindow — chip titles must also read backupWorkspaces
+ * + workspaceStorage for known folder names.
+ */
+- (NSDictionary *)cursorStorageJSONObject {
+    static NSDictionary *cached = nil;
+    static time_t cachedMtime = 0;
+    static NSTimeInterval cachedAt = 0;
+    NSString *path = [self cursorStorageJSONPath];
+    struct stat st = {0};
+    BOOL hasFile = (stat(path.fileSystemRepresentation, &st) == 0);
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    if (cached && hasFile && st.st_mtime == cachedMtime && (now - cachedAt) < 2.0) {
+        return cached;
+    }
+    if (cached && !hasFile && (now - cachedAt) < 2.0) {
+        return cached;
+    }
+    cachedAt = now;
+    cachedMtime = hasFile ? st.st_mtime : 0;
+    if (!hasFile) {
+        cached = @{};
+        return cached;
+    }
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (data.length == 0) {
+        cached = @{};
+        return cached;
+    }
+    id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+    cached = [obj isKindOfClass:[NSDictionary class]] ? (NSDictionary *)obj : @{};
+    return cached;
 }
 
 /**
@@ -288,21 +337,8 @@
     }
     cachedAt = now;
     cachedMtime = hasFile ? st.st_mtime : 0;
-    if (!hasFile) {
-        cached = @[];
-        return cached;
-    }
-    NSData *data = [NSData dataWithContentsOfFile:path];
-    if (data.length == 0) {
-        cached = @[];
-        return cached;
-    }
-    id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-    if (![obj isKindOfClass:[NSDictionary class]]) {
-        cached = @[];
-        return cached;
-    }
-    NSDictionary *windowsState = [(NSDictionary *)obj objectForKey:@"windowsState"];
+    NSDictionary *root = [self cursorStorageJSONObject];
+    NSDictionary *windowsState = root[@"windowsState"];
     if (![windowsState isKindOfClass:[NSDictionary class]]) {
         cached = @[];
         return cached;
@@ -354,13 +390,141 @@
     return cached;
 }
 
-- (NSArray<NSString *> *)cursorKnownWorkspaceNames {
+/** Folder display names from storage.json backupWorkspaces (open/recent roots). */
+- (NSArray<NSString *> *)cursorBackupWorkspaceNames {
+    NSDictionary *root = [self cursorStorageJSONObject];
+    NSDictionary *backup = root[@"backupWorkspaces"];
+    if (![backup isKindOfClass:[NSDictionary class]]) {
+        return @[];
+    }
     NSMutableArray<NSString *> *names = [NSMutableArray array];
-    for (NSDictionary *entry in [self cursorWindowsStateFolderEntries]) {
-        NSString *name = entry[@"name"];
+    void (^addURI)(id) = ^(id uri) {
+        if (![uri isKindOfClass:[NSString class]] || [(NSString *)uri length] == 0) {
+            return;
+        }
+        NSString *name = [self cursorWorkspaceDisplayNameFromFolderURI:(NSString *)uri];
         if (name.length > 0 && ![names containsObject:name]) {
             [names addObject:name];
         }
+    };
+    id folders = backup[@"folders"];
+    if ([folders isKindOfClass:[NSArray class]]) {
+        for (id entry in (NSArray *)folders) {
+            if ([entry isKindOfClass:[NSDictionary class]]) {
+                addURI([(NSDictionary *)entry objectForKey:@"folderUri"]);
+            } else {
+                addURI(entry);
+            }
+        }
+    }
+    id workspaces = backup[@"workspaces"];
+    if ([workspaces isKindOfClass:[NSArray class]]) {
+        for (id entry in (NSArray *)workspaces) {
+            if (![entry isKindOfClass:[NSDictionary class]]) {
+                continue;
+            }
+            addURI([(NSDictionary *)entry objectForKey:@"configURI"]
+                       ?: [(NSDictionary *)entry objectForKey:@"configUri"]
+                       ?: [(NSDictionary *)entry objectForKey:@"folderUri"]);
+        }
+    }
+    return names;
+}
+
+/**
+ * All workspaceStorage/<id>/workspace.json folder names. Cursor often leaves
+ * windowsState.openedWindows empty; without this, bare titles like
+ * "macquickfinder" never parse and sticky wrongly keeps the previous project.
+ */
+- (NSArray<NSString *> *)cursorWorkspaceStorageNames {
+    static NSArray<NSString *> *cached = nil;
+    static NSTimeInterval cachedAt = 0;
+    static NSUInteger cachedCount = 0;
+    NSString *root = [self cursorWorkspaceStorageRoot];
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    NSArray *dirs =
+        [[NSFileManager defaultManager] contentsOfDirectoryAtPath:root error:NULL] ?: @[];
+    if (cached && dirs.count == cachedCount && (now - cachedAt) < 8.0) {
+        return cached;
+    }
+    cachedAt = now;
+    cachedCount = dirs.count;
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    for (NSString *dir in dirs) {
+        if ([dir hasPrefix:@"."]) {
+            continue;
+        }
+        NSString *jsonPath =
+            [[root stringByAppendingPathComponent:dir] stringByAppendingPathComponent:@"workspace.json"];
+        NSData *data = [NSData dataWithContentsOfFile:jsonPath];
+        if (data.length == 0) {
+            continue;
+        }
+        id obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
+        if (![obj isKindOfClass:[NSDictionary class]]) {
+            continue;
+        }
+        NSDictionary *dict = (NSDictionary *)obj;
+        NSString *folder = nil;
+        id folderValue = dict[@"folder"];
+        if ([folderValue isKindOfClass:[NSString class]]) {
+            folder = folderValue;
+        } else {
+            id ws = dict[@"workspace"];
+            if ([ws isKindOfClass:[NSString class]]) {
+                folder = ws;
+            }
+        }
+        NSString *name = [self cursorWorkspaceDisplayNameFromFolderURI:folder];
+        if (name.length > 0 && ![names containsObject:name]) {
+            [names addObject:name];
+        }
+    }
+    cached = [names copy];
+    return cached;
+}
+
+- (NSArray<NSString *> *)cursorKnownWorkspaceNames {
+    static NSArray<NSString *> *cached = nil;
+    static NSTimeInterval cachedAt = 0;
+    static time_t storageMtime = 0;
+    static NSUInteger storageDirCount = 0;
+    NSString *storagePath = [self cursorStorageJSONPath];
+    struct stat st = {0};
+    BOOL hasFile = (stat(storagePath.fileSystemRepresentation, &st) == 0);
+    NSString *wsRoot = [self cursorWorkspaceStorageRoot];
+    NSArray *dirs =
+        [[NSFileManager defaultManager] contentsOfDirectoryAtPath:wsRoot error:NULL] ?: @[];
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    if (cached && (now - cachedAt) < 2.0 &&
+        ((hasFile && st.st_mtime == storageMtime) || (!hasFile && storageMtime == 0)) &&
+        dirs.count == storageDirCount) {
+        return cached;
+    }
+    cachedAt = now;
+    storageMtime = hasFile ? st.st_mtime : 0;
+    storageDirCount = dirs.count;
+
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    void (^addName)(NSString *) = ^(NSString *name) {
+        if (name.length == 0) {
+            return;
+        }
+        for (NSString *existing in names) {
+            if ([existing caseInsensitiveCompare:name] == NSOrderedSame) {
+                return;
+            }
+        }
+        [names addObject:name];
+    };
+    for (NSDictionary *entry in [self cursorWindowsStateFolderEntries]) {
+        addName(entry[@"name"]);
+    }
+    for (NSString *name in [self cursorBackupWorkspaceNames]) {
+        addName(name);
+    }
+    for (NSString *name in [self cursorWorkspaceStorageNames]) {
+        addName(name);
     }
     /* Prefer longer names first so "meobrowser" wins over accidental short hits. */
     [names sortUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
@@ -369,7 +533,8 @@
         }
         return a.length > b.length ? NSOrderedAscending : NSOrderedDescending;
     }];
-    return names;
+    cached = [names copy];
+    return cached;
 }
 
 /** Unique windowsState geometry → folder name. Never uses frontmost/lastActive. */
@@ -513,10 +678,12 @@
 /**
  * Build chip title for one Cursor window.
  * Priority:
- *  1) Parse this window's own AX title (`tab — project` / `project - tab`)
+ *  1) Parse this window's own AX title (`tab — project` / `project - tab` /
+ *     bare project name from backupWorkspaces / workspaceStorage)
  *  2) Sticky windowID → workspace cache (never steal from another window)
  *  3) Unique bounds → folder (only when unambiguous)
  * Never uses frontmost / lastActive — those reshuffle titles on chip click.
+ * Same window can switch folders; bare AX title of the new folder must refresh sticky.
  */
 - (NSString *)cursorNormalizedTitleFromRaw:(NSString *)rawTitle
                                   windowID:(CGWindowID)windowID
@@ -535,6 +702,7 @@
                                  workspace:&workspace
                                        tab:&tab];
     if (parsed && workspace.length > 0 && windowID != 0) {
+        /* Title names a workspace (incl. bare folder title after project switch). */
         self.cursorWorkspaceByWid[@(windowID)] = workspace;
     } else if (windowID != 0) {
         NSString *sticky = self.cursorWorkspaceByWid[@(windowID)];
@@ -555,6 +723,18 @@
                     workspace = parsedWs;
                     tab = parsedTab;
                     self.cursorWorkspaceByWid[@(windowID)] = parsedWs;
+                }
+            } else {
+                /*
+                 * Sticky may be poisoned after a folder switch while AX only shows a tab.
+                 * Re-check unique geometry; never keep sticky if bounds uniquely name another folder.
+                 */
+                NSString *unique = [self cursorUniqueWorkspaceNameForBounds:bounds];
+                if (unique.length > 0 &&
+                    [unique caseInsensitiveCompare:sticky] != NSOrderedSame) {
+                    workspace = unique;
+                    tab = raw;
+                    self.cursorWorkspaceByWid[@(windowID)] = unique;
                 }
             }
         } else {
