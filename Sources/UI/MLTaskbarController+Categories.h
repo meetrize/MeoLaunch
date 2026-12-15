@@ -179,7 +179,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)toggleFullscreenForItem:(MLTaskbarItem *)item;
 - (void)toggleAudioMuteForItem:(MLTaskbarItem *)item;
 - (void)taskbarViewDidClickSearchButton:(MLTaskbarView *)view;
-- (void)taskbarViewDidClickShowDesktopButton:(MLTaskbarView *)view;
+- (void)taskbarView:(MLTaskbarView *)view didClickCornerIconAtIndex:(NSInteger)index;
+- (void)taskbarView:(MLTaskbarView *)view didToggleCornerIconId:(NSString *)itemId;
+- (void)taskbarView:(MLTaskbarView *)view didDeleteCornerIconId:(NSString *)itemId;
 - (void)taskbarView:(MLTaskbarView *)view didHoverFileDropAtIndex:(NSInteger)index;
 - (void)taskbarView:(MLTaskbarView *)view
     didDropFileURLs:(NSArray<NSURL *> *)urls

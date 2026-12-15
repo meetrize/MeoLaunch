@@ -2,6 +2,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 
 @class MLIconCache;
+@class MLTaskbarCornerIcon;
 @class MLTaskbarView;
 
 typedef NS_ENUM(NSInteger, MLTaskbarItemKind) {
@@ -32,7 +33,7 @@ typedef NS_ENUM(NSInteger, MLTaskbarMenuAction) {
     MLTaskbarMenuActionUnhideHiddenChip,
     MLTaskbarMenuActionAudioMuteToggle,
     MLTaskbarMenuActionSearchButtonToggle,
-    MLTaskbarMenuActionShowDesktopButtonToggle,
+    MLTaskbarMenuActionAddCornerIcon,
     MLTaskbarMenuActionAbout,
     MLTaskbarMenuActionPreferences,
     MLTaskbarMenuActionQuit,
@@ -82,8 +83,8 @@ typedef NS_ENUM(NSInteger, MLTaskbarMenuAction) {
 - (void)taskbarToggleChipLocator;
 /** Persist + apply show/hide of the leftmost search icon. */
 - (void)taskbarToggleSearchButtonVisibility;
-/** Persist + apply show/hide of the rightmost Show Desktop icon. */
-- (void)taskbarToggleShowDesktopButtonVisibility;
+/** Present add-corner-icon sheet / panel. */
+- (void)taskbarAddCornerIcon;
 @end
 
 @protocol MLTaskbarViewDelegate <NSObject>
@@ -111,8 +112,12 @@ typedef NS_ENUM(NSInteger, MLTaskbarMenuAction) {
 - (void)taskbarView:(MLTaskbarView *)view didClickAudioBadgeAtIndex:(NSInteger)index;
 /** Leftmost search / Chip Locator button. */
 - (void)taskbarViewDidClickSearchButton:(MLTaskbarView *)view;
-/** Rightmost Show Desktop toggle (soft-min all / restore). */
-- (void)taskbarViewDidClickShowDesktopButton:(MLTaskbarView *)view;
+/** Trailing custom corner icon (visible list index). */
+- (void)taskbarView:(MLTaskbarView *)view didClickCornerIconAtIndex:(NSInteger)index;
+/** Toggle visibility of a stored corner icon by id. */
+- (void)taskbarView:(MLTaskbarView *)view didToggleCornerIconId:(NSString *)itemId;
+/** Delete a stored corner icon by id. */
+- (void)taskbarView:(MLTaskbarView *)view didDeleteCornerIconId:(NSString *)itemId;
 /**
  * Finder / file-manager drag hovered a chip: activate that app immediately
  * (spring-load; not wait for mouse-up).
@@ -149,10 +154,14 @@ typedef NS_ENUM(NSInteger, MLTaskbarMenuAction) {
 @property (nonatomic, assign) CGFloat itemMinWidth;
 /** Leftmost magnifier that opens Chip Locator; default YES. */
 @property (nonatomic, assign) BOOL showsSearchButton;
-/** Rightmost Show Desktop button; default YES. */
-@property (nonatomic, assign) BOOL showsShowDesktopButton;
-/** Highlight when Show Desktop session is active (windows soft-hidden). */
-@property (nonatomic, assign) BOOL showDesktopButtonActive;
+/**
+ * Visible trailing corner icons (left→right). Drawn from the right edge inward.
+ * Full store list (incl. hidden) is only needed for the context menu — pass via
+ * `allCornerIcons` when building the menu.
+ */
+@property (nonatomic, copy) NSArray<MLTaskbarCornerIcon *> *cornerIcons;
+/** All corner icons including hidden (for context menu). */
+@property (nonatomic, copy) NSArray<MLTaskbarCornerIcon *> *allCornerIcons;
 
 - (NSInteger)indexAtPoint:(NSPoint)p;
 - (NSRect)rectForItemAtIndex:(NSInteger)index;
@@ -160,11 +169,13 @@ typedef NS_ENUM(NSInteger, MLTaskbarMenuAction) {
 - (NSRect)audioBadgeRectForItemAtIndex:(NSInteger)index;
 /** Hit / draw rect for leftmost search button; empty if hidden. */
 - (NSRect)searchButtonRect;
-/** Hit / draw rect for rightmost Show Desktop button. */
-- (NSRect)showDesktopButtonRect;
+/** Hit / draw rect for visible corner icon at index; empty if out of range. */
+- (NSRect)cornerIconRectAtIndex:(NSInteger)index;
+/** Visible corner icon index at point, or -1. */
+- (NSInteger)cornerIconIndexAtPoint:(NSPoint)p;
 /** Extra leading width reserved for search chrome (0 when hidden). */
 - (CGFloat)leadingChromeWidth;
-/** Extra trailing width reserved for Show Desktop chrome. */
+/** Extra trailing width reserved for visible corner icons. */
 - (CGFloat)trailingChromeWidth;
 
 /** Leading contiguous PinnedOnly count (pin zone length). */

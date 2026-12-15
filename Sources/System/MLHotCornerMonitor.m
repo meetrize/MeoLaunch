@@ -1,5 +1,6 @@
 #import "MLHotCornerMonitor.h"
 
+#import "MLAccessibilityPermission.h"
 #import "MLDebugLog.h"
 
 #import <ApplicationServices/ApplicationServices.h>
@@ -62,10 +63,7 @@
 }
 
 + (BOOL)isAccessibilityTrustedPrompting:(BOOL)prompt {
-    NSDictionary *opts = @{
-        (__bridge NSString *)kAXTrustedCheckOptionPrompt : @(prompt)
-    };
-    return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)opts) ? YES : NO;
+    return [MLAccessibilityPermission isTrustedPrompting:prompt];
 }
 
 - (void)start {

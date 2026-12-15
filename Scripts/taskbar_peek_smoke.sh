@@ -16,7 +16,7 @@ INC=(
 )
 CFLAGS_C=(-std=c11 -O2 -Wall -Wextra "${INC[@]}")
 CFLAGS_M=(-fobjc-arc -O2 -Wall -Wextra "${INC[@]}")
-LIBS=(-lsqlite3 -framework AppKit -framework Foundation -framework ApplicationServices -framework QuartzCore -framework CoreFoundation)
+LIBS=(-lsqlite3 -framework AppKit -framework Foundation -framework ApplicationServices -framework QuartzCore -framework CoreFoundation -framework Carbon -framework UniformTypeIdentifiers)
 
 compile_c() {
   local src="$1"
@@ -44,6 +44,8 @@ UI_SOURCES=(
   "$ROOT/Sources/UI/MLTaskbarConstants.m"
   "$ROOT/Sources/UI/MLMinimizeInterceptor.m"
   "$ROOT/Sources/UI/MLWorkAreaEnforcer.m"
+  "$ROOT/Sources/UI/MLTaskbarCornerIconEditor.m"
+  "$ROOT/Sources/UI/MLHotKeyRecorder.m"
 )
 
 SYSTEM_SOURCES=(
@@ -56,6 +58,9 @@ SYSTEM_SOURCES=(
   "$ROOT/Sources/System/MLIconCache.m"
   "$ROOT/Sources/System/MLTaskbarPinStore.m"
   "$ROOT/Sources/System/MLTaskbarHideStore.m"
+  "$ROOT/Sources/System/MLTaskbarCornerIconStore.m"
+  "$ROOT/Sources/System/MLKeyStrokeSimulator.m"
+  "$ROOT/Sources/System/MLHotKeyDisplay.m"
   "$ROOT/Sources/System/MLDebouncedSave.m"
   "$ROOT/Sources/System/MLAppLauncher.m"
   "$ROOT/Sources/System/MLAXWindowHelper.m"

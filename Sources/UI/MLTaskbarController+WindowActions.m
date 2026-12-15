@@ -7,7 +7,11 @@
 #import "MLDebugLog.h"
 #import "MLRunningAppsMonitor.h"
 #import "MLScreenGeometry.h"
+#import "MLAccessibilityPermission.h"
+#import "MLKeyStrokeSimulator.h"
 #import "MLStrings.h"
+#import "MLTaskbarCornerIconEditor.h"
+#import "MLTaskbarCornerIconStore.h"
 #import "MLTaskbarPinStore.h"
 #import "MLTaskbarView.h"
 #import "MLWindowSoftState.h"
@@ -1132,17 +1136,12 @@
 }
 
 - (void)syncShowDesktopButtonAppearance {
-    BOOL on = self.showDesktopButtonEnabled && self.showDesktopSessionActive;
-    for (MLTaskbarScreenBar *bar in self.bars) {
-        bar.barView.showsShowDesktopButton = self.showDesktopButtonEnabled;
-        bar.barView.showDesktopButtonActive = on;
-    }
+    /* Show Desktop button removed — session flag may still clear via restore. */
 }
 
 - (void)clearShowDesktopSession {
     self.showDesktopSessionActive = NO;
     [self.showDesktopSessionItems removeAllObjects];
-    [self syncShowDesktopButtonAppearance];
 }
 
 - (void)noteShowDesktopSessionRestoredWindowID:(CGWindowID)windowID {
@@ -1443,13 +1442,104 @@
     [self rebuildItemsImmediate:YES];
 }
 
-- (void)taskbarViewDidClickShowDesktopButton:(MLTaskbarView *)view {
+- (void)taskbarView:(MLTaskbarView *)view didClickCornerIconAtIndex:(NSInteger)index {
     (void)view;
-    if (self.showDesktopSessionActive) {
-        [self restoreShowDesktopSession];
-    } else {
-        [self enterShowDesktopSession];
+    NSArray<MLTaskbarCornerIcon *> *icons = self.cornerIconStore.visibleIcons;
+    if (index < 0 || index >= (NSInteger)icons.count) {
+        return;
     }
+    MLTaskbarCornerIcon *icon = icons[(NSUInteger)index];
+    [self performCornerIconAction:icon];
+}
+
+- (NSRunningApplication *)ml_frontmostRegularAppExcludingSelf {
+    NSString *selfBundle = [NSBundle mainBundle].bundleIdentifier;
+    NSRunningApplication *front = [NSWorkspace sharedWorkspace].frontmostApplication;
+    if (front && front.activationPolicy == NSApplicationActivationPolicyRegular &&
+        ![front.bundleIdentifier isEqualToString:selfBundle]) {
+        return front;
+    }
+    /* Fallback: most recently active Regular app that isn't us. */
+    for (NSRunningApplication *app in [NSWorkspace sharedWorkspace].runningApplications) {
+        if (app.activationPolicy != NSApplicationActivationPolicyRegular) {
+            continue;
+        }
+        if ([app.bundleIdentifier isEqualToString:selfBundle]) {
+            continue;
+        }
+        if (app.isActive || app.isFinishedLaunching) {
+            return app;
+        }
+    }
+    return nil;
+}
+
+- (void)performCornerIconAction:(MLTaskbarCornerIcon *)icon {
+    if (!icon) {
+        return;
+    }
+    if (![MLAccessibilityPermission ensureTrustedShowingAlertWithBodyKey:@"a11y.body_corner"]) {
+        return;
+    }
+    void (^postKeys)(void) = ^{
+        if (![MLAccessibilityPermission isTrusted]) {
+            NSLog(@"[MeoLaunch] corner icon key stroke needs Accessibility");
+            return;
+        }
+        [MLKeyStrokeSimulator postKeyCode:icon.keyCode
+                                  command:icon.command
+                                   option:icon.option
+                                  control:icon.control
+                                    shift:icon.shift];
+    };
+    if (icon.clickMode == MLTaskbarCornerIconClickKeyOnly) {
+        /* Re-assert previous frontmost app, then post after mouse-up settles. */
+        NSRunningApplication *target = [self ml_frontmostRegularAppExcludingSelf];
+        if (target) {
+            [target activateWithOptions:(NSApplicationActivationOptions)0];
+        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.08 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(),
+                       postKeys);
+        return;
+    }
+    NSString *path = icon.appPath;
+    if (path.length == 0) {
+        postKeys();
+        return;
+    }
+    NSURL *url = [NSURL fileURLWithPath:path];
+    NSRunningApplication *running = nil;
+    for (NSRunningApplication *app in [NSWorkspace sharedWorkspace].runningApplications) {
+        if (app.bundleURL && [app.bundleURL.path.stringByStandardizingPath
+                                   isEqualToString:path.stringByStandardizingPath]) {
+            running = app;
+            break;
+        }
+    }
+    if (running) {
+        [running activateWithOptions:(NSApplicationActivationOptions)0];
+    } else {
+        [[NSWorkspace sharedWorkspace] openURL:url];
+    }
+    /* Give the target a moment to become frontmost before synthesizing keys. */
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.28 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(),
+                   postKeys);
+}
+
+- (void)taskbarView:(MLTaskbarView *)view didToggleCornerIconId:(NSString *)itemId {
+    (void)view;
+    MLTaskbarCornerIcon *icon = [self.cornerIconStore iconWithId:itemId];
+    if (!icon) {
+        return;
+    }
+    [self.cornerIconStore setVisible:!icon.visible forIconId:itemId];
+}
+
+- (void)taskbarView:(MLTaskbarView *)view didDeleteCornerIconId:(NSString *)itemId {
+    (void)view;
+    [self.cornerIconStore removeIconWithId:itemId];
 }
 
 - (void)taskbarView:(MLTaskbarView *)view
@@ -1471,10 +1561,8 @@
                 [self.appActions taskbarToggleSearchButtonVisibility];
             }
             return;
-        case MLTaskbarMenuActionShowDesktopButtonToggle:
-            if ([self.appActions respondsToSelector:@selector(taskbarToggleShowDesktopButtonVisibility)]) {
-                [self.appActions taskbarToggleShowDesktopButtonVisibility];
-            }
+        case MLTaskbarMenuActionAddCornerIcon:
+            [self showAddCornerIconPanel];
             return;
         default:
             break;

@@ -8,6 +8,7 @@
 #import "MLWindowCensus.h"
 #import "MLTaskbarPinStore.h"
 #import "MLTaskbarHideStore.h"
+#import "MLTaskbarCornerIconStore.h"
 #import "MLWindowSoftState.h"
 #import "MLAudioActivityMonitor.h"
 #import "MLZedActivityMonitor.h"
@@ -18,13 +19,16 @@
 @class MLMinimizeInterceptor;
 @class MLWorkAreaEnforcer;
 @class MLWindowActivationMRU;
+@class MLTaskbarCornerIconEditor;
 
 @interface MLTaskbarController ()
 @property (nonatomic, strong) MLTaskbarPinStore *pinStore;
 @property (nonatomic, strong) MLTaskbarHideStore *hideStore;
+@property (nonatomic, strong, readwrite) MLTaskbarCornerIconStore *cornerIconStore;
 @property (nonatomic, strong, readwrite) MLRunningAppsMonitor *monitor;
 @property (nonatomic, strong, readwrite) MLIconCache *iconCache;
 @property (nonatomic, strong, readwrite) MLWindowActivationMRU *activationMRU;
+@property (nonatomic, strong) MLTaskbarCornerIconEditor *cornerIconEditor;
 @property (nonatomic, strong) NSMutableArray<MLTaskbarScreenBar *> *bars;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *displayNameCache;
 /** Live window titles pushed by apps (e.g. scrcpy) — key: standardized path. */
@@ -62,8 +66,8 @@
 @property (nonatomic, assign) NSInteger peekFrameDownApplyCount;
 
 /**
- * Show Desktop button session: soft-min'd window IDs from the last "hide all".
- * Second click restores these; does NOT arm peek (passive minimize-all).
+ * Legacy Show Desktop session state (button removed). Kept so restore paths that
+ * still call noteShowDesktopSessionRestoredWindowID remain safe no-ops.
  */
 @property (nonatomic, assign) BOOL showDesktopSessionActive;
 @property (nonatomic, strong) NSMutableArray<MLTaskbarItem *> *showDesktopSessionItems;

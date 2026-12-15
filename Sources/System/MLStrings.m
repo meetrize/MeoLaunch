@@ -253,17 +253,77 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *sTable;
             @"en" : @"Show Search Icon",
             @"zh" : @"显示搜索图标",
         },
-        @"taskbar.show_desktop_button" : @{
-            @"en" : @"Show Desktop Icon",
-            @"zh" : @"显示「显示桌面」图标",
+        @"taskbar.corner_icon.add" : @{
+            @"en" : @"Add Corner Icon…",
+            @"zh" : @"添加右下角图标…",
         },
-        @"taskbar.show_desktop" : @{
-            @"en" : @"Show Desktop",
-            @"zh" : @"显示桌面",
+        @"taskbar.corner_icon.submenu" : @{
+            @"en" : @"Corner Icons",
+            @"zh" : @"右下角图标",
         },
-        @"taskbar.show_open_windows" : @{
-            @"en" : @"Show Open Windows",
-            @"zh" : @"显示打开的窗口",
+        @"taskbar.corner_icon.empty" : @{
+            @"en" : @"No Corner Icons",
+            @"zh" : @"暂无右下角图标",
+        },
+        @"taskbar.corner_icon.delete_submenu" : @{
+            @"en" : @"Delete Icon",
+            @"zh" : @"删除图标",
+        },
+        @"taskbar.corner_icon.editor.title" : @{
+            @"en" : @"Add Corner Icon",
+            @"zh" : @"添加右下角图标",
+        },
+        @"taskbar.corner_icon.editor.app" : @{
+            @"en" : @"App",
+            @"zh" : @"应用",
+        },
+        @"taskbar.corner_icon.editor.choose_app" : @{
+            @"en" : @"Choose App…",
+            @"zh" : @"选择应用…",
+        },
+        @"taskbar.corner_icon.editor.shortcut" : @{
+            @"en" : @"Shortcut",
+            @"zh" : @"快捷键",
+        },
+        @"taskbar.corner_icon.editor.record" : @{
+            @"en" : @"Click to Record Key",
+            @"zh" : @"点击录入按键",
+        },
+        @"taskbar.corner_icon.editor.recording" : @{
+            @"en" : @"Press a Key… (Esc cancel)",
+            @"zh" : @"请按下一个键…（Esc 取消）",
+        },
+        @"taskbar.corner_icon.editor.mode" : @{
+            @"en" : @"Action",
+            @"zh" : @"动作",
+        },
+        @"taskbar.corner_icon.editor.mode_key_only" : @{
+            @"en" : @"Global Shortcut",
+            @"zh" : @"全局快捷键",
+        },
+        @"taskbar.corner_icon.editor.mode_open_app" : @{
+            @"en" : @"Open App",
+            @"zh" : @"打开应用",
+        },
+        @"taskbar.corner_icon.editor.save" : @{
+            @"en" : @"Add",
+            @"zh" : @"添加",
+        },
+        @"taskbar.corner_icon.editor.cancel" : @{
+            @"en" : @"Cancel",
+            @"zh" : @"取消",
+        },
+        @"taskbar.corner_icon.editor.need_app" : @{
+            @"en" : @"Please choose an application.",
+            @"zh" : @"请选择一个应用。",
+        },
+        @"taskbar.corner_icon.editor.need_modifier" : @{
+            @"en" : @"Please select at least one modifier (⌘⌥⌃⇧).",
+            @"zh" : @"请至少选择一个功能键（⌘⌥⌃⇧）。",
+        },
+        @"taskbar.corner_icon.editor.full" : @{
+            @"en" : @"Corner icon limit reached (8).",
+            @"zh" : @"右下角图标已达上限（8）。",
         },
         @"taskbar.submenu.meolaunch" : @{
             @"en" : @"MeoLaunch",
@@ -698,8 +758,12 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *sTable;
             @"zh" : @"需要「辅助功能」权限",
         },
         @"a11y.body" : @{
-            @"en" : @"MeoLaunch uses a hot corner to show your apps. Allow MeoLaunch in System Settings → Privacy & Security → Accessibility.\n\nWithout permission you can still open it from the menu bar or the overlay keyboard shortcut.",
-            @"zh" : @"MeoLaunch 用触发角唤起应用列表。请在「系统设置 → 隐私与安全性 → 辅助功能」中允许 MeoLaunch。\n\n未授权时仍可通过菜单栏或启动器快捷键打开。",
+            @"en" : @"MeoLaunch needs Accessibility for the hot corner, taskbar window actions, and corner-icon shortcuts.\n\nOpen System Settings → Privacy & Security → Accessibility, enable MeoLaunch, then return here.\n\nWithout permission you can still open the launcher from the menu bar or its keyboard shortcut.",
+            @"zh" : @"MeoLaunch 的触发角、任务栏窗口操作、右下角图标快捷键都需要「辅助功能」权限。\n\n请打开「系统设置 → 隐私与安全性 → 辅助功能」，勾选 MeoLaunch 后返回。\n\n未授权时仍可通过菜单栏或启动器快捷键打开。",
+        },
+        @"a11y.body_corner" : @{
+            @"en" : @"Corner-icon shortcuts need Accessibility so MeoLaunch can send key events to other apps.\n\nOpen System Settings → Privacy & Security → Accessibility, turn on MeoLaunch, then click the icon again.",
+            @"zh" : @"右下角图标发送快捷键需要「辅助功能」权限，才能把按键发给其他应用。\n\n请打开「系统设置 → 隐私与安全性 → 辅助功能」，打开 MeoLaunch 开关，然后再次点击图标。",
         },
         @"a11y.open_settings" : @{
             @"en" : @"Open System Settings",

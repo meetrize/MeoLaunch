@@ -14,6 +14,7 @@
 #import "MLTaskbarView.h"
 #import "MLTaskbarPinStore.h"
 #import "MLTaskbarHideStore.h"
+#import "MLTaskbarCornerIconStore.h"
 #import "MLIconCache.h"
 #import "MLWindowSoftState.h"
 
@@ -73,6 +74,7 @@ static MLTaskbarScreenBar *Bar(NSNumber *sid, NSArray<MLTaskbarItem *> *items) {
 static MLTaskbarController *FreshController(void) {
     MLTaskbarPinStore *pins = [[MLTaskbarPinStore alloc] init];
     MLTaskbarHideStore *hide = [[MLTaskbarHideStore alloc] init];
+    MLTaskbarCornerIconStore *corners = [[MLTaskbarCornerIconStore alloc] init];
     MLRunningAppsMonitor *mon = [[MLRunningAppsMonitor alloc] init];
     MLIconCache *icons = [[MLIconCache alloc] init];
     icons.maxEntries = 8;
@@ -80,11 +82,13 @@ static MLTaskbarController *FreshController(void) {
     MLTaskbarController *tb =
         [[MLTaskbarController alloc] initWithPinStore:pins
                                             hideStore:hide
+                                       cornerIconStore:corners
                                               monitor:mon
                                             iconCache:icons];
     tb.desktopRevealArmTime = 0; /* armed immediately for looksLike tests */
     RetainForProcessLifetime(pins);
     RetainForProcessLifetime(hide);
+    RetainForProcessLifetime(corners);
     RetainForProcessLifetime(mon);
     RetainForProcessLifetime(icons);
     RetainForProcessLifetime(tb);

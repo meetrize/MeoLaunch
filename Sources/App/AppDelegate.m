@@ -4,6 +4,7 @@
 #import "MLAppScanWatcher.h"
 #import "MLStandardEditMenu.h"
 #import "MLHotKeyDisplay.h"
+#import "MLAccessibilityPermission.h"
 #import "MLHotCornerMonitor.h"
 #import "MLHotKeyManager.h"
 #import "MLLayoutStore.h"
@@ -18,6 +19,7 @@
 #import "MLIconCache.h"
 #import "MLTaskbarPinStore.h"
 #import "MLTaskbarHideStore.h"
+#import "MLTaskbarCornerIconStore.h"
 #import "MLTaskbarView.h"
 #import "MLAudioActivityMonitor.h"
 #import "MLAppAudioMuteController.h"
@@ -34,8 +36,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-static NSString *const kMLDidPromptAccessibilityKey = @"MLDidPromptAccessibilityGuide";
-
 @interface AppDelegate () <MLHotCornerMonitorDelegate, MLHotKeyManagerDelegate, MLOverlayControllerDelegate, MLTaskbarAppActions, MLChipLocatorControllerDelegate, NSMenuDelegate>
 @property (nonatomic, strong) NSStatusItem *statusItem;
 @property (nonatomic, strong) NSMenuItem *showOverlayItem;
@@ -51,6 +51,7 @@ static NSString *const kMLDidPromptAccessibilityKey = @"MLDidPromptAccessibility
 @property (nonatomic, strong) MLPrefsWindow *prefs;
 @property (nonatomic, strong) MLTaskbarPinStore *taskbarPins;
 @property (nonatomic, strong) MLTaskbarHideStore *taskbarHiddenChips;
+@property (nonatomic, strong) MLTaskbarCornerIconStore *taskbarCornerIcons;
 @property (nonatomic, strong) MLRunningAppsMonitor *runningApps;
 @property (nonatomic, strong) MLIconCache *taskbarIcons;
 @property (nonatomic, strong) MLAudioActivityMonitor *audioActivity;
@@ -102,6 +103,8 @@ static NSString *const kMLDidPromptAccessibilityKey = @"MLDidPromptAccessibility
     self.overlay.pinStore = self.taskbarPins;
     self.taskbarHiddenChips = [[MLTaskbarHideStore alloc] init];
     [self.taskbarHiddenChips loadFromDisk];
+    self.taskbarCornerIcons = [[MLTaskbarCornerIconStore alloc] init];
+    [self.taskbarCornerIcons loadFromDisk];
     self.prefs = [[MLPrefsWindow alloc] initWithConfigStore:self.config
                                                   hideStore:self.taskbarHiddenChips];
     self.runningApps = [[MLRunningAppsMonitor alloc] init];
@@ -112,6 +115,7 @@ static NSString *const kMLDidPromptAccessibilityKey = @"MLDidPromptAccessibility
     self.audioMute = [[MLAppAudioMuteController alloc] init];
     self.taskbar = [[MLTaskbarController alloc] initWithPinStore:self.taskbarPins
                                                        hideStore:self.taskbarHiddenChips
+                                                  cornerIconStore:self.taskbarCornerIcons
                                                          monitor:self.runningApps
                                                        iconCache:self.taskbarIcons];
     self.taskbar.audioActivity = self.audioActivity;
@@ -119,7 +123,6 @@ static NSString *const kMLDidPromptAccessibilityKey = @"MLDidPromptAccessibility
     self.taskbar.audioIndicatorEnabled = self.config.taskbarAudioIndicatorEnabled;
     self.taskbar.aiActivityIndicatorEnabled = self.config.taskbarAIActivityIndicatorEnabled;
     self.taskbar.searchButtonEnabled = self.config.taskbarChipLocatorButtonEnabled;
-    self.taskbar.showDesktopButtonEnabled = self.config.taskbarShowDesktopButtonEnabled;
     self.taskbar.appActions = self;
     self.taskbar.enabled = self.config.taskbarEnabled;
     self.chipLocator = [[MLChipLocatorController alloc] init];
@@ -240,7 +243,6 @@ static NSString *const kMLDidPromptAccessibilityKey = @"MLDidPromptAccessibility
         self.taskbar.audioIndicatorEnabled = self.config.taskbarAudioIndicatorEnabled;
         self.taskbar.aiActivityIndicatorEnabled = self.config.taskbarAIActivityIndicatorEnabled;
         self.taskbar.searchButtonEnabled = self.config.taskbarChipLocatorButtonEnabled;
-        self.taskbar.showDesktopButtonEnabled = self.config.taskbarShowDesktopButtonEnabled;
         [self.taskbar start];
     } else {
         [self.taskbar stop];
@@ -271,7 +273,7 @@ static NSString *const kMLDidPromptAccessibilityKey = @"MLDidPromptAccessibility
 }
 
 - (void)setupHotCornerWithAccessibility {
-    BOOL trusted = [MLHotCornerMonitor isAccessibilityTrustedPrompting:YES];
+    BOOL trusted = [MLAccessibilityPermission isTrustedPrompting:YES];
     if (trusted && self.config.hotCornerEnabled) {
         [self.hotCorner start];
         return;
@@ -279,40 +281,30 @@ static NSString *const kMLDidPromptAccessibilityKey = @"MLDidPromptAccessibility
 
     [self.hotCorner stop];
     if (!trusted) {
-        [self showAccessibilityGuideIfNeeded];
+        [MLAccessibilityPermission showStartupGuideIfNeededWithBodyKey:@"a11y.body"];
+        [MLAccessibilityPermission beginWatchingForGrant];
     }
+
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(accessibilityDidBecomeTrusted:)
+                                                     name:MLAccessibilityDidBecomeTrustedNotification
+                                                   object:nil];
+    });
 }
 
-- (void)showAccessibilityGuideIfNeeded {
-    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    if ([ud boolForKey:kMLDidPromptAccessibilityKey]) {
-        return;
-    }
-    [ud setBool:YES forKey:kMLDidPromptAccessibilityKey];
-
-    NSAlert *alert = [[NSAlert alloc] init];
-    alert.messageText = [MLStrings t:@"a11y.title"];
-    alert.informativeText = [MLStrings t:@"a11y.body"];
-    [alert addButtonWithTitle:[MLStrings t:@"a11y.open_settings"]];
-    [alert addButtonWithTitle:[MLStrings t:@"a11y.later"]];
-    NSModalResponse resp = [alert runModal];
-    if (resp == NSAlertFirstButtonReturn) {
-        NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"];
-        if (@available(macOS 13.0, *)) {
-            NSURL *ventura = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.Settings.PrivacySecurity.extension?Privacy_Accessibility"];
-            if (![[NSWorkspace sharedWorkspace] openURL:ventura]) {
-                [[NSWorkspace sharedWorkspace] openURL:url];
-            }
-        } else {
-            [[NSWorkspace sharedWorkspace] openURL:url];
-        }
+- (void)accessibilityDidBecomeTrusted:(NSNotification *)note {
+    (void)note;
+    if (self.config.hotCornerEnabled && !self.hotCorner.isRunning) {
+        [self.hotCorner applyConfig:self.config];
+        [self.hotCorner start];
     }
 }
 
 - (void)applicationDidBecomeActive:(NSNotification *)notification {
     (void)notification;
-    if (self.config.hotCornerEnabled &&
-        [MLHotCornerMonitor isAccessibilityTrustedPrompting:NO]) {
+    if (self.config.hotCornerEnabled && [MLAccessibilityPermission isTrusted]) {
         if (!self.hotCorner.isRunning) {
             [self.hotCorner applyConfig:self.config];
             [self.hotCorner start];
@@ -577,7 +569,7 @@ static NSString *const kMLDidPromptAccessibilityKey = @"MLDidPromptAccessibility
 
 - (void)retryHotCorner:(id)sender {
     (void)sender;
-    [[NSUserDefaults standardUserDefaults] setBool:NO forKey:kMLDidPromptAccessibilityKey];
+    [MLAccessibilityPermission resetStartupGuideFlag];
     [self setupHotCornerWithAccessibility];
 }
 
@@ -705,8 +697,8 @@ static NSString *const kMLDidPromptAccessibilityKey = @"MLDidPromptAccessibility
     [self.config updateTaskbarChipLocatorButtonEnabled:!self.config.taskbarChipLocatorButtonEnabled];
 }
 
-- (void)taskbarToggleShowDesktopButtonVisibility {
-    [self.config updateTaskbarShowDesktopButtonEnabled:!self.config.taskbarShowDesktopButtonEnabled];
+- (void)taskbarAddCornerIcon {
+    [self.taskbar showAddCornerIconPanel];
 }
 
 - (BOOL)applicationSupportsSecureRestorableState:(NSApplication *)app {

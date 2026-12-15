@@ -76,8 +76,8 @@
     view.iconCache = self.iconCache;
     view.barHeight = height;
     view.showsSearchButton = self.searchButtonEnabled;
-    view.showsShowDesktopButton = self.showDesktopButtonEnabled;
-    view.showDesktopButtonActive = self.showDesktopButtonEnabled && self.showDesktopSessionActive;
+    view.cornerIcons = self.cornerIconStore.visibleIcons ?: @[];
+    view.allCornerIcons = self.cornerIconStore.icons ?: @[];
     [content addSubview:view];
 
     MLTaskbarScreenBar *bar = [[MLTaskbarScreenBar alloc] init];

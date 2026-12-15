@@ -67,6 +67,7 @@ LIBS=(
   -framework CoreGraphics
   -framework CoreAudio
   -framework UserNotifications
+  -framework UniformTypeIdentifiers
 )
 
 COMMON_FLAGS=(-mmacosx-version-min="$MIN_MACOS" "${INC[@]}")

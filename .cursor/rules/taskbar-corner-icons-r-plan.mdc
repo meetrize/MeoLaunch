@@ -1,0 +1,27 @@
+# MeoLaunch R-Plan（任务栏右下角自定义图标）
+
+当仓库存在未完成的 `doc/26-plan.md` 任务卡时，**优先**执行 26-plan（高于已全部 done 的 25/22/21/…-plan）。
+
+## 触发语
+
+用户说「继续」「继续自动化」「全自动开发」「做 R 计划」「按 26-plan」「右下角图标」「Corner Icon」「添加右下角图标」等 → 立刻读 `doc/26-plan.md` 的 **Status**，执行第一个 `pending` 卡。
+
+## 全自动协议
+
+1. 读 `doc/26-taskbar-corner-icons.md` 理解目标（若尚未读过）。
+2. **一次一卡**实现；跑该卡验收（至少 `./Scripts/build.sh`）。
+3. 把该卡 Status 改为 `done` 并写备注。
+4. **同一会话继续下一张 pending**，直到全部 `done`、验收失败需决策、或用户打断。
+5. 遵守 peek 不变量：`.cursor/rules/taskbar-peek-invariants.mdc`。
+6. 不引入第三方库；不改 `doc/00`–`doc/06` 正文（`00-overview` 索引表可以加链接）。
+7. 非用户明确要求不要 git commit / push。
+8. **不**注册全局热键监听；快捷键仅用于点击时 `CGEvent` 模拟。
+9. **移除**内置「显示桌面」按钮；桌面点击 peek 保留。
+10. 每枚图标：`appPath`（图标）+ 快捷键 + `clickMode`（`activateAndKey` / `keyOnly`）；上限 8。
+
+## 目标摘要
+
+- 右键「添加右下角图标…」：选 App + 录快捷键 + 是否点击时打开应用。
+- 栏右下角可显示多枚图标；菜单可显隐 / 删除。
+- `activateAndKey`：激活 App 再发键；`keyOnly`：仅发键。
+- 持久化 `taskbar_corner_icons.json`。

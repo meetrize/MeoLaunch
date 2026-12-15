@@ -7,6 +7,8 @@
 #import "MLRunningAppsMonitor.h"
 #import "MLTaskbarPinStore.h"
 #import "MLTaskbarHideStore.h"
+#import "MLTaskbarCornerIconStore.h"
+#import "MLTaskbarCornerIconEditor.h"
 #import "MLTaskbarView.h"
 #import "MLWindowActivationMRU.h"
 #import "MLWorkAreaEnforcer.h"
@@ -17,12 +19,14 @@
 
 - (instancetype)initWithPinStore:(MLTaskbarPinStore *)pins
                        hideStore:(MLTaskbarHideStore *)hide
+                  cornerIconStore:(MLTaskbarCornerIconStore *)cornerIcons
                          monitor:(MLRunningAppsMonitor *)monitor
                        iconCache:(MLIconCache *)icons {
     self = [super init];
     if (self) {
         _pinStore = pins;
         _hideStore = hide;
+        _cornerIconStore = cornerIcons;
         _monitor = monitor;
         _iconCache = icons;
         _activationMRU = [[MLWindowActivationMRU alloc] init];
@@ -48,9 +52,11 @@
         _zedActivity = [[MLZedActivityMonitor alloc] init];
         _cursorActivity = [[MLCursorActivityMonitor alloc] init];
         _searchButtonEnabled = YES;
-        _showDesktopButtonEnabled = YES;
         _showDesktopSessionActive = NO;
         _showDesktopSessionItems = [NSMutableArray array];
+        if (_cornerIconStore) {
+            _cornerIconEditor = [[MLTaskbarCornerIconEditor alloc] initWithStore:_cornerIconStore];
+        }
     }
     return self;
 }
@@ -89,6 +95,12 @@
                                                  selector:@selector(hideDidChange:)
                                                      name:MLTaskbarHideDidChangeNotification
                                                    object:self.hideStore];
+    }
+    if (self.cornerIconStore) {
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(cornerIconsDidChange:)
+                                                     name:MLTaskbarCornerIconsDidChangeNotification
+                                                   object:self.cornerIconStore];
     }
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(runningDidChange:)
@@ -364,6 +376,13 @@
     }
     [self rebuildItemsImmediate:YES];
 }
+- (void)cornerIconsDidChange:(NSNotification *)note {
+    (void)note;
+    [self applyCornerIconsToBars];
+    if (self.started && !self.itemsFrozenForDesktopReveal) {
+        [self rebuildItemsImmediate:YES];
+    }
+}
 - (void)audioActivityDidChange:(NSNotification *)note {
     (void)note;
     [self applyAudioBadgesFromMonitor];
@@ -444,12 +463,20 @@
     }
 }
 
-- (void)applyShowDesktopButtonVisibilityToBars {
+- (void)applyCornerIconsToBars {
+    NSArray<MLTaskbarCornerIcon *> *visible = self.cornerIconStore.visibleIcons ?: @[];
+    NSArray<MLTaskbarCornerIcon *> *all = self.cornerIconStore.icons ?: @[];
     for (MLTaskbarScreenBar *bar in self.bars) {
-        bar.barView.showsShowDesktopButton = self.showDesktopButtonEnabled;
-        bar.barView.showDesktopButtonActive =
-            self.showDesktopButtonEnabled && self.showDesktopSessionActive;
+        bar.barView.cornerIcons = visible;
+        bar.barView.allCornerIcons = all;
     }
+}
+
+- (void)showAddCornerIconPanel {
+    if (!self.cornerIconEditor && self.cornerIconStore) {
+        self.cornerIconEditor = [[MLTaskbarCornerIconEditor alloc] initWithStore:self.cornerIconStore];
+    }
+    [self.cornerIconEditor showAddPanel];
 }
 
 - (void)setSearchButtonEnabled:(BOOL)searchButtonEnabled {
@@ -458,17 +485,6 @@
     }
     _searchButtonEnabled = searchButtonEnabled;
     [self applySearchButtonVisibilityToBars];
-    if (self.started && !self.itemsFrozenForDesktopReveal) {
-        [self rebuildItemsImmediate:YES];
-    }
-}
-
-- (void)setShowDesktopButtonEnabled:(BOOL)showDesktopButtonEnabled {
-    if (_showDesktopButtonEnabled == showDesktopButtonEnabled) {
-        return;
-    }
-    _showDesktopButtonEnabled = showDesktopButtonEnabled;
-    [self applyShowDesktopButtonVisibilityToBars];
     if (self.started && !self.itemsFrozenForDesktopReveal) {
         [self rebuildItemsImmediate:YES];
     }

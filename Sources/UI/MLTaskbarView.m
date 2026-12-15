@@ -1,7 +1,9 @@
 #import "MLTaskbarView.h"
 
-#import "MLStrings.h"
+#import "MLHotKeyDisplay.h"
 #import "MLIconCache.h"
+#import "MLStrings.h"
+#import "MLTaskbarCornerIconStore.h"
 
 #import <ApplicationServices/ApplicationServices.h>
 #import <QuartzCore/QuartzCore.h>
@@ -31,7 +33,7 @@
 @property (nonatomic, strong) NSImageView *ghostImageView;
 @property (nonatomic, assign) NSInteger pendingAudioBadgeIndex;
 @property (nonatomic, assign) BOOL pendingSearchButtonClick;
-@property (nonatomic, assign) BOOL pendingShowDesktopButtonClick;
+@property (nonatomic, assign) NSInteger pendingCornerIconIndex;
 @property (nonatomic, strong) NSTimer *busyAnimationTimer;
 @property (nonatomic, assign) CGFloat busyAnimationPhase;
 /** External file/dir drag highlight (-1 = none). */
@@ -71,10 +73,10 @@
         _dropInsertIndex = -1;
         _pendingAudioBadgeIndex = -1;
         _pendingSearchButtonClick = NO;
-        _pendingShowDesktopButtonClick = NO;
+        _pendingCornerIconIndex = -1;
         _showsSearchButton = YES;
-        _showsShowDesktopButton = YES;
-        _showDesktopButtonActive = NO;
+        _cornerIcons = @[];
+        _allCornerIcons = @[];
         _gapAnimFromDest = -1;
         _localDragZone = MLTaskbarChipZoneNone;
         _externalPreviewZone = MLTaskbarChipZoneNone;
@@ -172,11 +174,48 @@
             [live addObject:std];
         }
     }
+    for (MLTaskbarCornerIcon *icon in self.cornerIcons) {
+        if (icon.appPath.length == 0) {
+            continue;
+        }
+        [live addObject:icon.appPath];
+        NSString *std = icon.appPath.stringByStandardizingPath;
+        if (std.length > 0) {
+            [live addObject:std];
+        }
+    }
     NSArray<NSString *> *keys = self.paintedIcons.allKeys;
     for (NSString *key in keys) {
         if (![live containsObject:key]) {
             [self.paintedIcons removeObjectForKey:key];
         }
+    }
+}
+
+- (void)prefetchIconsForCornerIcons {
+    if (!self.iconCache) {
+        return;
+    }
+    for (MLTaskbarCornerIcon *icon in self.cornerIcons) {
+        if (icon.appPath.length == 0) {
+            continue;
+        }
+        NSImage *cached = [self.iconCache cachedIconForPath:icon.appPath];
+        if (cached) {
+            [self ml_rememberPaintedIcon:cached forPath:icon.appPath];
+            continue;
+        }
+        __weak typeof(self) weakSelf = self;
+        NSString *path = icon.appPath;
+        [self.iconCache loadIconForPath:path
+                               onLoaded:^(NSString *loadedPath, NSImage *image) {
+                                   __strong typeof(weakSelf) self = weakSelf;
+                                   if (!self || !image) {
+                                       return;
+                                   }
+                                   [self ml_rememberPaintedIcon:image forPath:loadedPath];
+                                   [self setNeedsDisplay:YES];
+                               }];
     }
 }
 
@@ -327,7 +366,7 @@
     return self.iconSize + 4.0;
 }
 
-- (CGFloat)showDesktopButtonSlotWidth {
+- (CGFloat)cornerIconSlotWidth {
     return self.iconSize + 4.0;
 }
 
@@ -339,10 +378,12 @@
 }
 
 - (CGFloat)trailingChromeWidth {
-    if (!self.showsShowDesktopButton) {
+    NSUInteger n = self.cornerIcons.count;
+    if (n == 0) {
         return 0;
     }
-    return [self showDesktopButtonSlotWidth] + self.spacing;
+    /* Icon strip + one spacing gap before chips (matches former Show Desktop reserve). */
+    return (CGFloat)n * [self cornerIconSlotWidth] + (CGFloat)n * self.spacing;
 }
 
 - (CGFloat)chipsOriginX {
@@ -357,29 +398,24 @@
     [self setNeedsDisplay:YES];
 }
 
-- (void)setShowsShowDesktopButton:(BOOL)showsShowDesktopButton {
-    if (_showsShowDesktopButton == showsShowDesktopButton) {
-        return;
-    }
-    _showsShowDesktopButton = showsShowDesktopButton;
-    [self refreshShowDesktopToolTip];
+- (void)setCornerIcons:(NSArray<MLTaskbarCornerIcon *> *)cornerIcons {
+    _cornerIcons = [cornerIcons copy] ?: @[];
+    [self refreshCornerIconToolTips];
+    [self prefetchIconsForCornerIcons];
     [self setNeedsDisplay:YES];
 }
 
-- (void)setShowDesktopButtonActive:(BOOL)showDesktopButtonActive {
-    if (_showDesktopButtonActive == showDesktopButtonActive) {
-        return;
-    }
-    _showDesktopButtonActive = showDesktopButtonActive;
-    [self refreshShowDesktopToolTip];
-    [self setNeedsDisplay:YES];
+- (void)setAllCornerIcons:(NSArray<MLTaskbarCornerIcon *> *)allCornerIcons {
+    _allCornerIcons = [allCornerIcons copy] ?: @[];
 }
 
-- (void)refreshShowDesktopToolTip {
+- (void)refreshCornerIconToolTips {
     [self removeAllToolTips];
-    NSRect r = [self showDesktopButtonRect];
-    if (!NSIsEmptyRect(r)) {
-        [self addToolTipRect:r owner:self userData:NULL];
+    for (NSInteger i = 0; i < (NSInteger)self.cornerIcons.count; i++) {
+        NSRect r = [self cornerIconRectAtIndex:i];
+        if (!NSIsEmptyRect(r)) {
+            [self addToolTipRect:r owner:self userData:NULL];
+        }
     }
 }
 
@@ -389,15 +425,27 @@
             userData:(void *)data {
     (void)view;
     (void)tag;
-    (void)point;
     (void)data;
-    return self.showDesktopButtonActive ? [MLStrings t:@"taskbar.show_open_windows"]
-                                        : [MLStrings t:@"taskbar.show_desktop"];
+    NSInteger idx = [self cornerIconIndexAtPoint:point];
+    if (idx < 0 || idx >= (NSInteger)self.cornerIcons.count) {
+        return nil;
+    }
+    MLTaskbarCornerIcon *icon = self.cornerIcons[(NSUInteger)idx];
+    NSString *keys = [MLHotKeyDisplay displayStringForKeyCode:icon.keyCode
+                                                      command:icon.command
+                                                       option:icon.option
+                                                      control:icon.control
+                                                        shift:icon.shift];
+    NSString *name = [icon displayName];
+    if (keys.length > 0) {
+        return [NSString stringWithFormat:@"%@ (%@)", name, keys];
+    }
+    return name;
 }
 
 - (void)setFrameSize:(NSSize)newSize {
     [super setFrameSize:newSize];
-    [self refreshShowDesktopToolTip];
+    [self refreshCornerIconToolTips];
 }
 
 - (NSRect)searchButtonRect {
@@ -411,17 +459,32 @@
     return NSMakeRect([self edgeInset], y, [self searchButtonSlotWidth], self.barHeight);
 }
 
-- (NSRect)showDesktopButtonRect {
-    if (!self.showsShowDesktopButton) {
+- (NSRect)cornerIconRectAtIndex:(NSInteger)index {
+    if (index < 0 || index >= (NSInteger)self.cornerIcons.count) {
         return NSZeroRect;
     }
     CGFloat y = (NSHeight(self.bounds) - self.barHeight) * 0.5;
     if (y < 0) {
         y = 0;
     }
-    CGFloat w = [self showDesktopButtonSlotWidth];
-    CGFloat x = NSWidth(self.bounds) - [self edgeInset] - w;
-    return NSMakeRect(x, y, w, self.barHeight);
+    CGFloat slot = [self cornerIconSlotWidth];
+    CGFloat gap = self.spacing;
+    NSUInteger n = self.cornerIcons.count;
+    /* Left→right order; last icon flush to right edgeInset. */
+    CGFloat total = (CGFloat)n * slot + (CGFloat)(n > 0 ? (n - 1) : 0) * gap;
+    CGFloat startX = NSWidth(self.bounds) - [self edgeInset] - total;
+    CGFloat x = startX + (CGFloat)index * (slot + gap);
+    return NSMakeRect(x, y, slot, self.barHeight);
+}
+
+- (NSInteger)cornerIconIndexAtPoint:(NSPoint)p {
+    for (NSInteger i = 0; i < (NSInteger)self.cornerIcons.count; i++) {
+        NSRect r = [self cornerIconRectAtIndex:i];
+        if (!NSIsEmptyRect(r) && NSPointInRect(p, r)) {
+            return i;
+        }
+    }
+    return -1;
 }
 
 - (BOOL)isPinnedIconOnly:(MLTaskbarItem *)item {
@@ -1124,45 +1187,43 @@
     [handle stroke];
 }
 
-/** Windows-style show-desktop glyph: desk rectangle + thin bottom strip. */
-- (void)drawShowDesktopButtonInRect:(NSRect)cell {
-    if (NSIsEmptyRect(cell)) {
+- (void)drawCornerIcon:(MLTaskbarCornerIcon *)icon inRect:(NSRect)cell {
+    if (!icon || NSIsEmptyRect(cell)) {
         return;
     }
-    if (self.showDesktopButtonActive) {
-        NSRect chip = NSInsetRect(cell, 1.0, 4.0);
-        NSColor *fill = [NSColor colorWithCalibratedRed:0.847 green:0.902 blue:0.980 alpha:0.95];
-        NSColor *stroke = [NSColor colorWithCalibratedRed:0.310 green:0.498 blue:0.910 alpha:1.0];
-        NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:chip xRadius:8.0 yRadius:8.0];
-        [fill setFill];
-        [bg fill];
-        [stroke setStroke];
-        bg.lineWidth = 1.25;
-        [bg stroke];
+    CGFloat sz = self.iconSize;
+    NSRect iconRect = NSMakeRect(NSMidX(cell) - sz * 0.5, NSMidY(cell) - sz * 0.5, sz, sz);
+    if (icon.appPath.length > 0) {
+        NSImage *image = [self ml_displayIconForPath:icon.appPath];
+        if (image) {
+            [image drawInRect:iconRect
+                     fromRect:NSZeroRect
+                    operation:NSCompositingOperationSourceOver
+                     fraction:1.0
+               respectFlipped:YES
+                        hints:nil];
+            return;
+        }
     }
 
-    NSColor *ink = self.showDesktopButtonActive
-                       ? [NSColor colorWithCalibratedRed:0.078 green:0.188 blue:0.361 alpha:0.95]
-                       : [NSColor colorWithCalibratedRed:0.28 green:0.34 blue:0.44 alpha:0.92];
+    /* keyOnly / missing app: keyboard glyph */
+    NSColor *ink = [NSColor colorWithCalibratedRed:0.28 green:0.34 blue:0.44 alpha:0.92];
     NSImage *symbol = nil;
     if (@available(macOS 11.0, *)) {
-        NSImage *raw = [NSImage imageWithSystemSymbolName:@"rectangle.on.rectangle"
+        NSImage *raw = [NSImage imageWithSystemSymbolName:@"keyboard"
                                  accessibilityDescription:nil];
         if (raw) {
             NSImageSymbolConfiguration *cfg =
-                [NSImageSymbolConfiguration configurationWithPointSize:14.0
+                [NSImageSymbolConfiguration configurationWithPointSize:15.0
                                                                 weight:NSFontWeightMedium
                                                                  scale:NSImageSymbolScaleMedium];
             symbol = [raw imageWithSymbolConfiguration:cfg] ?: raw;
         }
     }
     if (symbol) {
-        CGFloat imgW = 17.0;
-        CGFloat imgH = 17.0;
-        NSRect r = NSMakeRect(NSMidX(cell) - imgW * 0.5,
-                              NSMidY(cell) - imgH * 0.5,
-                              imgW,
-                              imgH);
+        CGFloat imgW = 18.0;
+        CGFloat imgH = 18.0;
+        NSRect r = NSMakeRect(NSMidX(cell) - imgW * 0.5, NSMidY(cell) - imgH * 0.5, imgW, imgH);
         NSImage *drawn = [[NSImage alloc] initWithSize:r.size];
         [drawn lockFocus];
         NSRect local = NSMakeRect(0, 0, r.size.width, r.size.height);
@@ -1183,23 +1244,8 @@
                     hints:nil];
         return;
     }
-
-    /* Fallback: window stack + desk strip. */
-    CGFloat cx = NSMidX(cell);
-    CGFloat cy = NSMidY(cell);
-    [ink setStroke];
-    NSBezierPath *back = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(cx - 5.0, cy - 7.0, 12.0, 10.0)
-                                                         xRadius:1.5
-                                                         yRadius:1.5];
-    back.lineWidth = 1.4;
-    [back stroke];
-    NSBezierPath *front = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(cx - 8.0, cy - 4.0, 12.0, 10.0)
-                                                          xRadius:1.5
-                                                          yRadius:1.5];
-    front.lineWidth = 1.4;
-    [front stroke];
-    [ink setFill];
-    NSRectFill(NSMakeRect(cx - 9.0, cy + 7.5, 18.0, 1.6));
+    [[NSColor colorWithCalibratedWhite:0.75 alpha:0.9] setFill];
+    NSRectFill(NSInsetRect(iconRect, 4.0, 4.0));
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
@@ -1243,7 +1289,9 @@
     NSColor *chipActiveStroke = [NSColor colorWithCalibratedRed:0.310 green:0.498 blue:0.910 alpha:1.0];
 
     [self drawSearchButtonInRect:[self searchButtonRect]];
-    [self drawShowDesktopButtonInRect:[self showDesktopButtonRect]];
+    for (NSInteger i = 0; i < (NSInteger)self.cornerIcons.count; i++) {
+        [self drawCornerIcon:self.cornerIcons[(NSUInteger)i] inRect:[self cornerIconRectAtIndex:i]];
+    }
 
     if ([self reorderGapActive] || [self externalGapActive]) {
         [self drawPlaceholderInRect:[self placeholderRectChipWidth:chipW]];
@@ -1525,7 +1573,7 @@
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     self.pendingAudioBadgeIndex = -1;
     self.pendingSearchButtonClick = NO;
-    self.pendingShowDesktopButtonClick = NO;
+    self.pendingCornerIconIndex = -1;
     NSRect searchRect = [self searchButtonRect];
     if (!NSIsEmptyRect(searchRect) && NSPointInRect(p, searchRect)) {
         self.pendingSearchButtonClick = YES;
@@ -1534,9 +1582,9 @@
         self.dragSourceIndex = -1;
         return;
     }
-    NSRect desktopRect = [self showDesktopButtonRect];
-    if (!NSIsEmptyRect(desktopRect) && NSPointInRect(p, desktopRect)) {
-        self.pendingShowDesktopButtonClick = YES;
+    NSInteger cornerIdx = [self cornerIconIndexAtPoint:p];
+    if (cornerIdx >= 0) {
+        self.pendingCornerIconIndex = cornerIdx;
         self.dragTracking = NO;
         self.dragActive = NO;
         self.dragSourceIndex = -1;
@@ -1615,10 +1663,10 @@
     NSInteger src = self.dragSourceIndex;
     NSInteger audioIdx = self.pendingAudioBadgeIndex;
     BOOL searchClick = self.pendingSearchButtonClick;
-    BOOL desktopClick = self.pendingShowDesktopButtonClick;
+    NSInteger cornerClick = self.pendingCornerIconIndex;
     self.pendingAudioBadgeIndex = -1;
     self.pendingSearchButtonClick = NO;
-    self.pendingShowDesktopButtonClick = NO;
+    self.pendingCornerIconIndex = -1;
 
     if (wasDragging) {
         if ([self.delegate respondsToSelector:@selector(taskbarView:endedDragAtScreenPoint:cancelled:)]) {
@@ -1641,11 +1689,11 @@
         return;
     }
 
-    if (desktopClick) {
-        NSRect desktopRect = [self showDesktopButtonRect];
-        if (!NSIsEmptyRect(desktopRect) && NSPointInRect(p, desktopRect) &&
-            [self.delegate respondsToSelector:@selector(taskbarViewDidClickShowDesktopButton:)]) {
-            [self.delegate taskbarViewDidClickShowDesktopButton:self];
+    if (cornerClick >= 0) {
+        NSInteger hit = [self cornerIconIndexAtPoint:p];
+        if (hit == cornerClick &&
+            [self.delegate respondsToSelector:@selector(taskbarView:didClickCornerIconAtIndex:)]) {
+            [self.delegate taskbarView:self didClickCornerIconAtIndex:hit];
         }
         return;
     }
@@ -1832,12 +1880,19 @@
                         enabled:YES];
     searchToggle.state = self.showsSearchButton ? NSControlStateValueOn : NSControlStateValueOff;
     [menu addItem:searchToggle];
-    NSMenuItem *desktopToggle =
-        [self menuItemWithTitle:[MLStrings t:@"taskbar.show_desktop_button"]
-                         action:MLTaskbarMenuActionShowDesktopButtonToggle
-                        enabled:YES];
-    desktopToggle.state = self.showsShowDesktopButton ? NSControlStateValueOn : NSControlStateValueOff;
-    [menu addItem:desktopToggle];
+    [menu addItem:[NSMenuItem separatorItem]];
+
+    BOOL canAddCorner = self.allCornerIcons.count < MLTaskbarCornerIconMaxCount;
+    [menu addItem:[self menuItemWithTitle:[MLStrings t:@"taskbar.corner_icon.add"]
+                                   action:MLTaskbarMenuActionAddCornerIcon
+                                  enabled:canAddCorner]];
+    NSMenuItem *cornerRoot =
+        [[NSMenuItem alloc] initWithTitle:[MLStrings t:@"taskbar.corner_icon.submenu"]
+                                   action:nil
+                            keyEquivalent:@""];
+    cornerRoot.submenu = [self cornerIconsSubmenu];
+    cornerRoot.enabled = YES;
+    [menu addItem:cornerRoot];
     [menu addItem:[NSMenuItem separatorItem]];
 
     NSMenuItem *mlRoot = [[NSMenuItem alloc] initWithTitle:[MLStrings t:@"taskbar.submenu.meolaunch"]
@@ -1847,6 +1902,87 @@
     [menu addItem:mlRoot];
 
     [NSMenu popUpContextMenu:menu withEvent:event forView:self];
+}
+
+- (NSMenu *)cornerIconsSubmenu {
+    NSMenu *sub = [[NSMenu alloc] initWithTitle:@"CornerIcons"];
+    NSArray<MLTaskbarCornerIcon *> *all = self.allCornerIcons ?: @[];
+    if (all.count == 0) {
+        NSMenuItem *empty =
+            [[NSMenuItem alloc] initWithTitle:[MLStrings t:@"taskbar.corner_icon.empty"]
+                                       action:nil
+                                keyEquivalent:@""];
+        empty.enabled = NO;
+        [sub addItem:empty];
+        return sub;
+    }
+    for (MLTaskbarCornerIcon *icon in all) {
+        NSString *keys = [MLHotKeyDisplay displayStringForKeyCode:icon.keyCode
+                                                          command:icon.command
+                                                           option:icon.option
+                                                          control:icon.control
+                                                            shift:icon.shift];
+        NSString *title;
+        if (icon.appPath.length > 0 && keys.length > 0) {
+            title = [NSString stringWithFormat:@"%@  %@", [icon displayName], keys];
+        } else if (keys.length > 0) {
+            title = keys;
+        } else {
+            title = [icon displayName];
+        }
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title
+                                                      action:@selector(toggleCornerIconMenuAction:)
+                                               keyEquivalent:@""];
+        item.target = self;
+        item.representedObject = icon.itemId;
+        item.state = icon.visible ? NSControlStateValueOn : NSControlStateValueOff;
+        [sub addItem:item];
+    }
+    [sub addItem:[NSMenuItem separatorItem]];
+    NSMenuItem *deleteRoot =
+        [[NSMenuItem alloc] initWithTitle:[MLStrings t:@"taskbar.corner_icon.delete_submenu"]
+                                   action:nil
+                            keyEquivalent:@""];
+    NSMenu *deleteSub = [[NSMenu alloc] initWithTitle:@"DeleteCornerIcons"];
+    for (MLTaskbarCornerIcon *icon in all) {
+        NSMenuItem *del = [[NSMenuItem alloc] initWithTitle:[icon displayName]
+                                                     action:@selector(deleteCornerIconMenuAction:)
+                                              keyEquivalent:@""];
+        del.target = self;
+        del.representedObject = icon.itemId;
+        [deleteSub addItem:del];
+    }
+    deleteRoot.submenu = deleteSub;
+    [sub addItem:deleteRoot];
+    return sub;
+}
+
+- (void)toggleCornerIconMenuAction:(NSMenuItem *)sender {
+    self.menuIndex = -1;
+    NSString *itemId = nil;
+    if ([sender.representedObject isKindOfClass:[NSString class]]) {
+        itemId = (NSString *)sender.representedObject;
+    }
+    if (itemId.length == 0) {
+        return;
+    }
+    if ([self.delegate respondsToSelector:@selector(taskbarView:didToggleCornerIconId:)]) {
+        [self.delegate taskbarView:self didToggleCornerIconId:itemId];
+    }
+}
+
+- (void)deleteCornerIconMenuAction:(NSMenuItem *)sender {
+    self.menuIndex = -1;
+    NSString *itemId = nil;
+    if ([sender.representedObject isKindOfClass:[NSString class]]) {
+        itemId = (NSString *)sender.representedObject;
+    }
+    if (itemId.length == 0) {
+        return;
+    }
+    if ([self.delegate respondsToSelector:@selector(taskbarView:didDeleteCornerIconId:)]) {
+        [self.delegate taskbarView:self didDeleteCornerIconId:itemId];
+    }
 }
 
 - (void)contextMenuAction:(NSMenuItem *)sender {
@@ -1931,8 +2067,7 @@
     if (!NSIsEmptyRect([self searchButtonRect]) && NSPointInRect(p, [self searchButtonRect])) {
         return NSDragOperationNone;
     }
-    if (!NSIsEmptyRect([self showDesktopButtonRect]) &&
-        NSPointInRect(p, [self showDesktopButtonRect])) {
+    if ([self cornerIconIndexAtPoint:p] >= 0) {
         return NSDragOperationNone;
     }
     if (![self ml_pasteboardHasFileURLs:sender.draggingPasteboard]) {
