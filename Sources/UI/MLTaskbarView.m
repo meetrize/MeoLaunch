@@ -7,6 +7,7 @@
 
 #import <ApplicationServices/ApplicationServices.h>
 #import <QuartzCore/QuartzCore.h>
+#include <math.h>
 
 @implementation MLTaskbarItem
 @end
@@ -36,6 +37,8 @@
 @property (nonatomic, assign) NSInteger pendingCornerIconIndex;
 @property (nonatomic, strong) NSTimer *busyAnimationTimer;
 @property (nonatomic, assign) CGFloat busyAnimationPhase;
+/** 0…1 pulse for attention ring (success/error flash). */
+@property (nonatomic, assign) CGFloat attentionPulsePhase;
 /** External file/dir drag highlight (-1 = none). */
 @property (nonatomic, assign) NSInteger fileDropHighlightIndex;
 /**
@@ -109,7 +112,7 @@
     }
     NSMutableString *sig = [NSMutableString stringWithCapacity:items.count * 48];
     for (MLTaskbarItem *it in items) {
-        [sig appendFormat:@"%@\x1f%u\x1f%@\x1f%ld\x1f%d%d%d%d%ld\x1e",
+        [sig appendFormat:@"%@\x1f%u\x1f%@\x1f%ld\x1f%d%d%d%d%ld%ld\x1e",
          it.path ?: @"",
          (unsigned)it.windowID,
          it.title ?: @"",
@@ -118,7 +121,8 @@
          it.minimized ? 1 : 0,
          it.active ? 1 : 0,
          it.busy ? 1 : 0,
-         (long)it.audioState];
+         (long)it.audioState,
+         (long)it.attention];
     }
     return sig;
 }
@@ -283,8 +287,32 @@
     return NO;
 }
 
+- (void)expireAttentionIfNeeded {
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    for (MLTaskbarItem *item in self.items) {
+        if (item.attention == MLTaskbarAttentionNone) {
+            continue;
+        }
+        if (item.attentionUntil > 0 && now >= item.attentionUntil) {
+            item.attention = MLTaskbarAttentionNone;
+            item.attentionUntil = 0;
+        }
+    }
+}
+
+- (BOOL)hasAttentionItems {
+    [self expireAttentionIfNeeded];
+    for (MLTaskbarItem *item in self.items) {
+        if (!item.busy && item.attention != MLTaskbarAttentionNone) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
 - (void)syncBusyAnimation {
-    if ([self hasBusyItems]) {
+    BOOL needTimer = [self hasBusyItems] || [self hasAttentionItems];
+    if (needTimer) {
         if (self.busyAnimationTimer) {
             return;
         }
@@ -298,8 +326,23 @@
                                          if (!self) {
                                              return;
                                          }
-                                         self.busyAnimationPhase =
-                                             fmod(self.busyAnimationPhase + 24.0, 360.0);
+                                         if ([self hasBusyItems]) {
+                                             self.busyAnimationPhase =
+                                                 fmod(self.busyAnimationPhase + 24.0, 360.0);
+                                         }
+                                         if ([self hasAttentionItems]) {
+                                             self.attentionPulsePhase =
+                                                 fmod(self.attentionPulsePhase + 0.14, 1.0);
+                                         } else {
+                                             self.attentionPulsePhase = 0;
+                                         }
+                                         if (![self hasBusyItems] && ![self hasAttentionItems]) {
+                                             [self.busyAnimationTimer invalidate];
+                                             self.busyAnimationTimer = nil;
+                                             self.busyAnimationPhase = 0;
+                                             self.attentionPulsePhase = 0;
+                                             return;
+                                         }
                                          [self setNeedsDisplay:YES];
                                      }];
         [[NSRunLoop mainRunLoop] addTimer:self.busyAnimationTimer
@@ -308,6 +351,7 @@
         [self.busyAnimationTimer invalidate];
         self.busyAnimationTimer = nil;
         self.busyAnimationPhase = 0;
+        self.attentionPulsePhase = 0;
     }
 }
 
@@ -1061,6 +1105,30 @@
     [arc stroke];
 }
 
+/**
+ * Pulsing full-chip fill/stroke for turn-end attention.
+ * Returns YES and replaces the normal card colors.
+ */
+- (BOOL)attentionChipColorsForItem:(MLTaskbarItem *)item
+                              fill:(NSColor * _Nonnull * _Nonnull)fillOut
+                            stroke:(NSColor * _Nonnull * _Nonnull)strokeOut {
+    if (!item || item.busy || item.attention == MLTaskbarAttentionNone ||
+        !fillOut || !strokeOut) {
+        return NO;
+    }
+    /* Pulse whole card background: dim ↔ vivid. */
+    CGFloat pulse = 0.40 + 0.55 * (0.5 + 0.5 * sin(self.attentionPulsePhase * M_PI * 2.0));
+    if (item.attention == MLTaskbarAttentionError) {
+        *fillOut = [NSColor colorWithCalibratedRed:0.98 green:0.78 blue:0.76 alpha:0.55 + pulse * 0.40];
+        *strokeOut = [NSColor colorWithCalibratedRed:0.90 green:0.20 blue:0.18 alpha:0.55 + pulse * 0.45];
+    } else {
+        /* Success: teal / green card flash. */
+        *fillOut = [NSColor colorWithCalibratedRed:0.72 green:0.94 blue:0.86 alpha:0.55 + pulse * 0.40];
+        *strokeOut = [NSColor colorWithCalibratedRed:0.10 green:0.68 blue:0.52 alpha:0.55 + pulse * 0.45];
+    }
+    return YES;
+}
+
 - (void)drawAudioBadgeForItem:(MLTaskbarItem *)item iconRect:(NSRect)iconRect {
     if (!item || item.audioState == MLTaskbarAudioNone) {
         return;
@@ -1356,7 +1424,12 @@
 
         BOOL noWindow = (item.kind == MLTaskbarItemRunningNoWindow);
         CGFloat contentFrac = noWindow ? 0.60 : 1.0;
-        if (noWindow) {
+        NSColor *attFill = nil;
+        NSColor *attStroke = nil;
+        BOOL attentionFlash = [self attentionChipColorsForItem:item fill:&attFill stroke:&attStroke];
+        if (attentionFlash) {
+            [self drawRoundedChip:chip fill:attFill stroke:attStroke strokeWidth:1.6];
+        } else if (noWindow) {
             NSColor *noWinFill = [NSColor colorWithCalibratedRed:1.0 green:1.0 blue:1.0 alpha:0.72];
             NSColor *noWinStroke = [NSColor colorWithCalibratedRed:0.70 green:0.74 blue:0.80 alpha:0.90];
             [self drawDashedChip:chip fill:noWinFill stroke:noWinStroke strokeWidth:1.25];

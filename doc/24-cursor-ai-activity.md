@@ -4,7 +4,7 @@
 
 ## 目标
 
-Cursor 正在生成回复或执行 Agent 工具时，在任务栏对应窗口芯片的图标上叠加半透明转圈指示；结束后自动消失。
+Cursor 正在生成回复或执行 Agent 工具时，在任务栏对应窗口芯片的图标上叠加半透明转圈指示；回合结束后自动消失，并以青绿（成功）或红色（错误）闪动约 10 秒提醒。
 
 ## Cursor 窗口与项目映射
 
@@ -87,14 +87,31 @@ Cursor 正在生成回复或执行 Agent 工具时，在任务栏对应窗口芯
 
 - 只处理 bundle id `com.todesktop.230313mzl4w4u92` 的 `RunningWindow` 芯片。
 - 从窗口标题取第一个 ` - ` / ` — ` / ` – ` 之前的部分作为项目名，与 Busy label 做精确/边界匹配。
-- **Cursor 3.30+**：CG/AX 标题常为空或仅 `Cursor`。额外用 `storage.json` → `windowsState.openedWindows[].uiState` 的窗口几何，匹配 `CGWindow` bounds → folder label → `busyWindowIDs`，再按 `windowID` 点亮芯片。
-- 匹配失败且当前栏只有一个 Cursor 芯片时，标记该芯片；多个 Cursor 芯片时**禁止**乱标（依赖标题或 bounds 映射）。
+- **Cursor 3.30+**：CG/AX 标题常为空或仅 `Cursor`。额外用 `storage.json` → `windowsState` 窗口几何做 **1:1** `CGWindowID → folder label`（同一 label 只绑一个窗口，避免最大化多窗串台）。
+- 芯片标题里的项目名前缀**优先于**几何映射：标题已标明其它项目时，不得因错误 wid 映射而点亮 Busy/Attention。
+- Busy 映射失败且当前栏只有一个 Cursor 芯片时，才回退标 Busy；Attention **不做**单芯片回退（避免邻窗误闪）。
+
+## 回合结束提醒（Attention）
+
+Busy → Idle 边沿（含 hangover 结束后）触发约 10 秒芯片闪动：
+
+| 判定 | 芯片 |
+|------|------|
+| transcript `turn_ended.status=error`（且非用户取消类文案） | 红闪（`MLTaskbarAttentionError`） |
+| `turn_ended.status=success` / `composerData.status=completed` / 其余默认 | 青绿闪（`MLTaskbarAttentionSuccess`） |
+| 用户取消（`composer_abort` / `cancelled` / `new_message_submitted` 等） | 按成功色闪，不红 |
+
+注意：`composerData.status=aborted` **不能**当错误（进行中对话也常为 aborted）。新版 NAL 往往不写 transcript，错误红闪可能漏检，结束提醒仍可靠。
+
+- 通知：`MLCursorTurnEndedNotification`（`label` / `outcome` / `windowIDs`）。
+- 点击芯片清除该 label 的 attention；与 busy 转圈互斥。
+- 多窗口映射失败时，仅单 Cursor 芯片才回退点亮。
 
 ## 实现文件
 
-- `Sources/System/MLCursorActivityMonitor.{h,m}`：1 Hz 扫描；`state.vscdb` composer 主信号（含 NAL workspaceId 映射）；extension-host 进程每 3 秒刷新（空结果 0.75 秒重试）；transcript 只在 size/mtime 变化时重新读 64 KB 尾部。
-- `Sources/UI/MLTaskbarController+Items.m`：Zed / Cursor 分别匹配，共用 `MLTaskbarItem.busy` 与转圈绘制。
-- `Sources/UI/MLTaskbarView.m`：`drawBusyOverlayForItem:`。
+- `Sources/System/MLCursorActivityMonitor.{h,m}`：1 Hz 扫描；`state.vscdb` composer 主信号（含 NAL workspaceId 映射）；extension-host 进程每 3 秒刷新（空结果 0.75 秒重试）；transcript 只在 size/mtime 变化时重新读 64 KB 尾部；Busy→Idle 边沿写入 `recentTurnEnds`。
+- `Sources/UI/MLTaskbarController+Items.m`：Zed / Cursor 分别匹配，共用 `MLTaskbarItem.busy`；Cursor 另设 `attention`。
+- `Sources/UI/MLTaskbarView.m`：`drawBusyOverlayForItem:`；结束提醒用整卡背景色脉冲（`attentionChipColorsForItem:`）。
 
 ## 隐私
 

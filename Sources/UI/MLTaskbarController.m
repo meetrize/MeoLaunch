@@ -142,6 +142,10 @@
                                                  selector:@selector(aiActivityDidChange:)
                                                      name:MLCursorActivityDidChangeNotification
                                                    object:self.cursorActivity];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(aiActivityDidChange:)
+                                                     name:MLCursorTurnEndedNotification
+                                                   object:self.cursorActivity];
         [self.cursorActivity start];
     }
 
@@ -435,6 +439,9 @@
         [[NSNotificationCenter defaultCenter] removeObserver:self
                                                         name:MLCursorActivityDidChangeNotification
                                                       object:self.cursorActivity];
+        [[NSNotificationCenter defaultCenter] removeObserver:self
+                                                        name:MLCursorTurnEndedNotification
+                                                      object:self.cursorActivity];
         [self.zedActivity stop];
         [self.cursorActivity stop];
         [self applyAIBusyBadgesFromMonitor];
@@ -451,6 +458,10 @@
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(aiActivityDidChange:)
                                                      name:MLCursorActivityDidChangeNotification
+                                                   object:self.cursorActivity];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(aiActivityDidChange:)
+                                                     name:MLCursorTurnEndedNotification
                                                    object:self.cursorActivity];
         [self.cursorActivity start];
     }

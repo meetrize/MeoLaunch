@@ -10,12 +10,20 @@
 
 NSNotificationName const MLCursorActivityDidChangeNotification =
     @"MLCursorActivityDidChangeNotification";
+NSNotificationName const MLCursorTurnEndedNotification =
+    @"MLCursorTurnEndedNotification";
+
+NSString * const MLCursorTurnEndedLabelKey = @"label";
+NSString * const MLCursorTurnEndedOutcomeKey = @"outcome";
+NSString * const MLCursorTurnEndedWindowIDsKey = @"windowIDs";
 
 static NSString *const MLCursorBundleIdentifier = @"com.todesktop.230313mzl4w4u92";
 static NSString *const MLCursorWorkspaceLabelKey = @"CURSOR_WORKSPACE_LABEL";
 static NSString *const MLCursorExtensionHostRoleKey = @"CURSOR_EXTENSION_HOST_ROLE";
 
 static const NSTimeInterval MLCursorScanInterval = 1.0;
+/** How long success/error chip flash stays after Busy→Idle. */
+static const NSTimeInterval MLCursorAttentionDuration = 10.0;
 static const NSTimeInterval MLCursorProcessCache = 3.0;
 /** Re-probe extension-host env quickly when the last scan found nothing. */
 static const NSTimeInterval MLCursorProcessEmptyRetry = 0.75;
@@ -93,6 +101,7 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
 @interface MLCursorTail : NSObject
 @property (nonatomic, assign) BOOL sawTurnEnded;
 @property (nonatomic, copy) NSString *endedStatus;
+@property (nonatomic, copy) NSString *endedError;
 @property (nonatomic, copy) NSString *lastLineKind;
 @property (nonatomic, assign) BOOL hasIncompleteTrailer;
 @end
@@ -140,6 +149,11 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
 @property (nonatomic, assign) NSTimeInterval lastComposerRead;
 /** label -> last time composer reported busy (hangover). */
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *composerBusyUntil;
+/**
+ * label -> @{ outcome: NSNumber(MLCursorTurnOutcome), until: NSNumber(epoch) }.
+ * Written on Busy→Idle; cleared when the label goes Busy again or expires.
+ */
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSDictionary *> *recentTurnEnds;
 @end
 
 @implementation MLCursorActivityMonitor
@@ -163,6 +177,7 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
         _composerInfos = [NSMutableDictionary dictionary];
         _workspaceLabelsById = @{};
         _composerBusyUntil = [NSMutableDictionary dictionary];
+        _recentTurnEnds = [NSMutableDictionary dictionary];
         _windowIDLabels = @{};
         _projectsRoot = MLCursorPathOverride(
             "ML_CURSOR_PROJECTS_ROOT",
@@ -229,6 +244,9 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
         dispatch_source_cancel(timer);
         self.timer = nil;
     }
+    @synchronized (self) {
+        [self.recentTurnEnds removeAllObjects];
+    }
     [self updateBusyLabels:[NSSet set] openLabels:[NSSet set] busyWindowIDs:[NSSet set]];
 }
 
@@ -238,8 +256,34 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
     return self.busyLabels.count > 0;
 }
 
+- (BOOL)hasAnyAttention {
+    NSTimeInterval now = MLCursorNow();
+    @synchronized (self) {
+        for (NSString *label in self.recentTurnEnds) {
+            NSDictionary *info = self.recentTurnEnds[label];
+            if ([info[@"until"] doubleValue] > now) {
+                return YES;
+            }
+        }
+    }
+    return NO;
+}
+
 - (BOOL)isBusyForWindowTitle:(NSString *)title {
     return [self isBusyForWindowID:0 title:title];
+}
+
+- (BOOL)titleLooksGenericCursor:(NSString *)title {
+    if (title.length == 0) {
+        return YES;
+    }
+    NSString *trimmed =
+        [title stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length == 0) {
+        return YES;
+    }
+    return [trimmed caseInsensitiveCompare:@"Cursor"] == NSOrderedSame ||
+           [trimmed caseInsensitiveCompare:@"Cursor.app"] == NSOrderedSame;
 }
 
 - (BOOL)isBusyForWindowID:(CGWindowID)windowID title:(NSString *)title {
@@ -247,6 +291,22 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
     if (busy.count == 0) {
         return NO;
     }
+
+    /*
+     * Title project prefix wins over windowID→folder geometry. Wrong geometry
+     * used to mark every maximized Cursor window as the same busy project.
+     */
+    if (![self titleLooksGenericCursor:title]) {
+        NSString *prefix = [self projectPrefixFromTitle:title];
+        if (prefix.length > 0) {
+            if ([busy containsObject:prefix]) {
+                return YES;
+            }
+            /* Named project that is not busy — do not inherit another label via wid. */
+            return NO;
+        }
+    }
+
     if (windowID != 0 && [self.busyWindowIDs containsObject:@(windowID)]) {
         return YES;
     }
@@ -256,33 +316,170 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
             return YES;
         }
     }
-    if (title.length == 0) {
+    return NO;
+}
+
+- (NSString *)matchedLabelForWindowID:(CGWindowID)windowID title:(NSString *)title {
+    NSMutableSet<NSString *> *pool = [NSMutableSet setWithSet:self.openLabels];
+    [pool unionSet:self.busyLabels];
+    @synchronized (self) {
+        [pool unionSet:[NSSet setWithArray:self.recentTurnEnds.allKeys]];
+    }
+    [pool unionSet:[NSSet setWithArray:self.windowIDLabels.allValues]];
+
+    /* Prefer chip title project name — geometry map is secondary. */
+    if (![self titleLooksGenericCursor:title]) {
+        NSString *prefix = [self projectPrefixFromTitle:title];
+        if (prefix.length > 0) {
+            if ([pool containsObject:prefix]) {
+                return prefix;
+            }
+            /* Exact title prefix even if not in pool yet (attention just fired). */
+            @synchronized (self) {
+                if (self.recentTurnEnds[prefix]) {
+                    return prefix;
+                }
+            }
+            if ([self.busyLabels containsObject:prefix]) {
+                return prefix;
+            }
+        }
+    }
+
+    if (windowID != 0) {
+        NSString *mapped = self.windowIDLabels[@(windowID)];
+        if (mapped.length > 0) {
+            return mapped;
+        }
+        /* Attention recorded against this wid when the turn ended. */
+        @synchronized (self) {
+            for (NSString *label in self.recentTurnEnds) {
+                NSArray *wids = self.recentTurnEnds[label][@"windowIDs"];
+                if ([wids isKindOfClass:[NSArray class]] && [wids containsObject:@(windowID)]) {
+                    return label;
+                }
+            }
+        }
+    }
+    return nil;
+}
+
+- (BOOL)attentionOutcomeForWindowID:(CGWindowID)windowID
+                              title:(NSString *)title
+                            outcome:(MLCursorTurnOutcome *)outcome
+                        expiresAt:(NSTimeInterval *)expiresAt {
+    NSTimeInterval now = MLCursorNow();
+    @synchronized (self) {
+        [self pruneExpiredAttentionsAt:now];
+
+        /* 1) Direct wid recorded at Busy→Idle (most precise). */
+        if (windowID != 0) {
+            for (NSString *label in self.recentTurnEnds) {
+                NSDictionary *info = self.recentTurnEnds[label];
+                NSArray *wids = info[@"windowIDs"];
+                if (![wids isKindOfClass:[NSArray class]] ||
+                    ![wids containsObject:@(windowID)]) {
+                    continue;
+                }
+                NSTimeInterval until = [info[@"until"] doubleValue];
+                if (until <= now) {
+                    continue;
+                }
+                if (outcome) {
+                    *outcome = (MLCursorTurnOutcome)[info[@"outcome"] integerValue];
+                }
+                if (expiresAt) {
+                    *expiresAt = until;
+                }
+                return YES;
+            }
+        }
+    }
+
+    NSString *label = [self matchedLabelForWindowID:windowID title:title];
+    if (label.length == 0) {
         return NO;
     }
-    /* Generic app name alone never maps to a project. */
-    NSString *trimmed =
-        [title stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if ([trimmed caseInsensitiveCompare:@"Cursor"] == NSOrderedSame ||
-        [trimmed caseInsensitiveCompare:@"Cursor.app"] == NSOrderedSame) {
-        return NO;
-    }
-    NSString *prefix = [self projectPrefixFromTitle:title];
-    NSString *normalized = trimmed.lowercaseString;
-    if (prefix.length > 0 && [busy containsObject:prefix]) {
+    @synchronized (self) {
+        NSDictionary *info = self.recentTurnEnds[label];
+        if (!info) {
+            return NO;
+        }
+        NSTimeInterval until = [info[@"until"] doubleValue];
+        if (until <= now) {
+            [self.recentTurnEnds removeObjectForKey:label];
+            return NO;
+        }
+        /*
+         * If this turn-end listed specific windowIDs, only those chips flash.
+         * Title/geometry fallback must not light sibling Cursor windows.
+         */
+        NSArray *wids = info[@"windowIDs"];
+        if ([wids isKindOfClass:[NSArray class]] && wids.count > 0) {
+            if (windowID == 0 || ![wids containsObject:@(windowID)]) {
+                /* Allow title exact match when wid map was empty at end time. */
+                if ([self titleLooksGenericCursor:title] ||
+                    ![[self projectPrefixFromTitle:title] isEqualToString:label]) {
+                    return NO;
+                }
+            }
+        }
+        if (outcome) {
+            *outcome = (MLCursorTurnOutcome)[info[@"outcome"] integerValue];
+        }
+        if (expiresAt) {
+            *expiresAt = until;
+        }
         return YES;
     }
-    for (NSString *label in busy) {
-        if (label.length == 0) {
-            continue;
+}
+
+- (BOOL)anyAttentionOutcome:(MLCursorTurnOutcome *)outcome
+                  expiresAt:(NSTimeInterval *)expiresAt {
+    NSTimeInterval now = MLCursorNow();
+    @synchronized (self) {
+        [self pruneExpiredAttentionsAt:now];
+        NSString *bestLabel = nil;
+        NSTimeInterval bestUntil = 0;
+        for (NSString *label in self.recentTurnEnds) {
+            NSDictionary *info = self.recentTurnEnds[label];
+            NSTimeInterval until = [info[@"until"] doubleValue];
+            if (until > bestUntil) {
+                bestUntil = until;
+                bestLabel = label;
+            }
         }
-        if ((prefix.length > 0 &&
-             ([self title:prefix startsWithLabel:label] ||
-              [self title:prefix containsLabel:label])) ||
-            [self title:normalized containsLabel:label]) {
-            return YES;
+        if (bestLabel.length == 0) {
+            return NO;
+        }
+        if (outcome) {
+            *outcome = (MLCursorTurnOutcome)
+                [self.recentTurnEnds[bestLabel][@"outcome"] integerValue];
+        }
+        if (expiresAt) {
+            *expiresAt = bestUntil;
+        }
+        return YES;
+    }
+}
+
+- (void)clearAttentionForWindowID:(CGWindowID)windowID title:(NSString *)title {
+    NSString *label = [self matchedLabelForWindowID:windowID title:title];
+    if (label.length == 0) {
+        return;
+    }
+    @synchronized (self) {
+        [self.recentTurnEnds removeObjectForKey:label];
+    }
+}
+
+- (void)pruneExpiredAttentionsAt:(NSTimeInterval)now {
+    /* Caller must hold @synchronized(self) when concurrent with public readers. */
+    for (NSString *label in self.recentTurnEnds.allKeys) {
+        if ([self.recentTurnEnds[label][@"until"] doubleValue] <= now) {
+            [self.recentTurnEnds removeObjectForKey:label];
         }
     }
-    return NO;
 }
 
 - (NSString *)projectPrefixFromTitle:(NSString *)title {
@@ -369,6 +566,9 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
             self.windowIDLabels = @{};
             [self.composerInfos removeAllObjects];
             [self.composerBusyUntil removeAllObjects];
+            @synchronized (self) {
+                [self.recentTurnEnds removeAllObjects];
+            }
             NSSet *empty = [NSSet set];
             [self updateBusyLabels:empty openLabels:empty busyWindowIDs:empty];
             [self writeDebugSignalsWithOpen:empty busy:empty infos:@{}];
@@ -376,6 +576,11 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
         }
 
         NSTimeInterval now = MLCursorNow();
+        @synchronized (self) {
+            [self pruneExpiredAttentionsAt:now];
+        }
+        NSSet<NSString *> *previousBusy = [self.busyLabels copy] ?: [NSSet set];
+        NSSet<NSNumber *> *previousBusyWids = [self.busyWindowIDs copy] ?: [NSSet set];
         [self refreshProcessesIfNeededAt:now];
         NSSet<NSString *> *composerBusy = [self refreshComposerBusyAt:now];
         NSMutableSet<NSString *> *open = [NSMutableSet setWithSet:self.openLabels];
@@ -402,10 +607,31 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
                         NSMutableDictionary *merged =
                             [NSMutableDictionary dictionaryWithDictionary:infos[label]];
                         merged[@"transcript"] = info[@"reason"] ?: @"transcript";
+                        if (info[@"endedStatus"]) {
+                            merged[@"endedStatus"] = info[@"endedStatus"];
+                        }
+                        if (info[@"endedError"]) {
+                            merged[@"endedError"] = info[@"endedError"];
+                        }
                         infos[label] = merged;
                     }
-                } else if (info && !infos[label]) {
-                    infos[label] = info;
+                } else if (info) {
+                    if (!infos[label]) {
+                        infos[label] = info;
+                    } else {
+                        NSMutableDictionary *merged =
+                            [NSMutableDictionary dictionaryWithDictionary:infos[label]];
+                        if (info[@"endedStatus"]) {
+                            merged[@"endedStatus"] = info[@"endedStatus"];
+                        }
+                        if (info[@"endedError"]) {
+                            merged[@"endedError"] = info[@"endedError"];
+                        }
+                        if (info[@"kind"]) {
+                            merged[@"kind"] = info[@"kind"];
+                        }
+                        infos[label] = merged;
+                    }
                 }
             }
         }
@@ -430,10 +656,122 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
             }
         }
 
+        /* Busy→Idle edges (after hangover) → attention flash. */
+        NSMutableSet<NSString *> *ended = [previousBusy mutableCopy];
+        [ended minusSet:busy];
+        NSMutableArray<NSDictionary *> *endedEvents = [NSMutableArray array];
+        @synchronized (self) {
+            /* New Busy clears stale attention for that label. */
+            for (NSString *label in busy) {
+                [self.recentTurnEnds removeObjectForKey:label];
+            }
+            for (NSString *label in ended) {
+                if (label.length == 0) {
+                    continue;
+                }
+                MLCursorTurnOutcome outcome = [self outcomeForEndedLabel:label infos:infos];
+                /* Cancelled still flashes as success (blue/green), not red. */
+                if (outcome == MLCursorTurnOutcomeCancelled) {
+                    outcome = MLCursorTurnOutcomeSuccess;
+                }
+                NSMutableArray<NSNumber *> *wids = [NSMutableArray array];
+                /* Prefer wids that were actually Busy for this label last tick. */
+                for (NSNumber *wid in previousBusyWids) {
+                    NSString *mapped = self.windowIDLabels[wid];
+                    if ([mapped isEqualToString:label]) {
+                        [wids addObject:wid];
+                    }
+                }
+                if (wids.count == 0) {
+                    for (NSNumber *wid in self.windowIDLabels) {
+                        if ([self.windowIDLabels[wid] isEqualToString:label]) {
+                            [wids addObject:wid];
+                        }
+                    }
+                }
+                self.recentTurnEnds[label] = @{
+                    @"outcome" : @(outcome),
+                    @"until" : @(now + MLCursorAttentionDuration),
+                    @"windowIDs" : [wids copy],
+                };
+                [endedEvents addObject:@{
+                    MLCursorTurnEndedLabelKey : label,
+                    MLCursorTurnEndedOutcomeKey : @(outcome),
+                    MLCursorTurnEndedWindowIDsKey : [wids copy],
+                }];
+            }
+        }
+        for (NSDictionary *userInfo in endedEvents) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [[NSNotificationCenter defaultCenter]
+                    postNotificationName:MLCursorTurnEndedNotification
+                                  object:self
+                                userInfo:userInfo];
+            });
+        }
+
         [self updateBusyLabels:busy openLabels:open busyWindowIDs:busyWids];
         [self writeDebugSignalsWithOpen:open busy:busy infos:infos];
         [self pruneAt:now];
     }
+}
+
+- (BOOL)errorTextLooksCancelled:(NSString *)text {
+    if (text.length == 0) {
+        return NO;
+    }
+    NSString *lower = text.lowercaseString;
+    if ([lower containsString:@"composer_abort"]) {
+        return YES;
+    }
+    if ([lower containsString:@"abort_controller"]) {
+        return YES;
+    }
+    if ([lower containsString:@"cancelled"] || [lower containsString:@"canceled"]) {
+        return YES;
+    }
+    if ([lower containsString:@"new_message_submitted"]) {
+        return YES;
+    }
+    return NO;
+}
+
+- (MLCursorTurnOutcome)outcomeForEndedLabel:(NSString *)label
+                                      infos:(NSDictionary<NSString *, NSDictionary *> *)infos {
+    NSDictionary *info = infos[label];
+    NSString *endedStatus = info[@"endedStatus"];
+    if ([endedStatus isKindOfClass:[NSString class]] && endedStatus.length > 0) {
+        NSString *lower = endedStatus.lowercaseString;
+        if ([lower isEqualToString:@"success"] || [lower isEqualToString:@"completed"]) {
+            return MLCursorTurnOutcomeSuccess;
+        }
+        if ([lower isEqualToString:@"error"] || [lower isEqualToString:@"failed"]) {
+            NSString *err = info[@"endedError"];
+            if ([self errorTextLooksCancelled:err] ||
+                [self errorTextLooksCancelled:endedStatus]) {
+                return MLCursorTurnOutcomeCancelled;
+            }
+            return MLCursorTurnOutcomeError;
+        }
+        if ([lower isEqualToString:@"cancelled"] || [lower isEqualToString:@"canceled"] ||
+            [lower isEqualToString:@"aborted"]) {
+            return MLCursorTurnOutcomeCancelled;
+        }
+    }
+
+    NSString *kind = info[@"kind"];
+    if ([kind isKindOfClass:[NSString class]]) {
+        NSString *lower = kind.lowercaseString;
+        if ([lower isEqualToString:@"completed"]) {
+            return MLCursorTurnOutcomeSuccess;
+        }
+        if ([lower isEqualToString:@"turn_ended"]) {
+            return MLCursorTurnOutcomeSuccess;
+        }
+    }
+
+    /* NAL composer often stays "aborted" after a normal finish — treat as success. */
+    return MLCursorTurnOutcomeSuccess;
 }
 
 - (void)refreshProcessesIfNeededAt:(NSTimeInterval)now {
@@ -629,13 +967,20 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
                                              : (emptyWarmup ? @"side-empty" : @"idle"));
         NSString *kind = newestTail.lastLineKind ?: @"none";
         double age = isfinite(newestAge) ? newestAge : -1.0;
-        *info = @{
+        NSMutableDictionary *dict = [@{
             @"reason" : reason,
             @"kind" : kind,
             @"age" : @(age),
             @"side" : @(sideHot),
             @"candidates" : @(candidates.count),
-        };
+        } mutableCopy];
+        if (newestTail.endedStatus.length > 0) {
+            dict[@"endedStatus"] = newestTail.endedStatus;
+        }
+        if (newestTail.endedError.length > 0) {
+            dict[@"endedError"] = newestTail.endedError;
+        }
+        *info = dict;
     }
     return busy;
 }
@@ -688,19 +1033,20 @@ static BOOL MLCursorIsASCIISpace(uint8_t c) {
 
 #pragma mark - Window bounds → label (empty-title chip mapping)
 
-static BOOL MLCursorRectsNearlyEqual(CGRect a, CGRect b) {
-    const CGFloat tol = 4.0;
-    return fabs(a.origin.x - b.origin.x) <= tol &&
-           fabs(a.origin.y - b.origin.y) <= tol &&
-           fabs(a.size.width - b.size.width) <= tol &&
-           fabs(a.size.height - b.size.height) <= tol;
-}
-
-static NSString *MLCursorBoundsKey(CGRect r) {
-    /* Quantize so near-equal windowsState / CG rects share a key. */
-    return [NSString stringWithFormat:@"%.0f,%.0f,%.0f,%.0f",
-                                      round(r.origin.x), round(r.origin.y),
-                                      round(r.size.width), round(r.size.height)];
+static CGFloat MLCursorRectMatchScore(CGRect a, CGRect b) {
+    /* Lower is better. Reject obviously different sizes/positions. */
+    CGFloat dw = fabs(a.size.width - b.size.width);
+    CGFloat dh = fabs(a.size.height - b.size.height);
+    CGFloat dx = fabs(CGRectGetMidX(a) - CGRectGetMidX(b));
+    CGFloat dy = fabs(CGRectGetMidY(a) - CGRectGetMidY(b));
+    /* CG vs Electron uiState can differ by titlebar / screen coords. */
+    if (dw > 80.0 || dh > 80.0) {
+        return CGFLOAT_MAX;
+    }
+    if (dx > 120.0 || dy > 120.0) {
+        return CGFLOAT_MAX;
+    }
+    return dx + dy + dw * 0.25 + dh * 0.25;
 }
 
 - (void)refreshWindowIDLabelsIfNeededAt:(NSTimeInterval)now {
@@ -722,16 +1068,19 @@ static NSString *MLCursorBoundsKey(CGRect r) {
     self.windowIDLabels = [self buildWindowIDLabels];
 }
 
+/**
+ * 1:1 CGWindowID → folder label. Never assign the same label to two windows
+ * (maximized siblings used to all inherit lastActive / shared bounds).
+ */
 - (NSDictionary<NSNumber *, NSString *> *)buildWindowIDLabels {
     NSArray<NSDictionary *> *folderWindows = [self windowsStateFolderEntries];
     if (folderWindows.count == 0) {
         return @{};
     }
 
-    NSMutableDictionary<NSString *, NSMutableArray<NSString *> *> *labelsByBoundsKey =
+    /* One rect per label — prefer lastActive entry when duplicates exist. */
+    NSMutableDictionary<NSString *, NSDictionary *> *entryByLabel =
         [NSMutableDictionary dictionary];
-    NSString *lastActiveLabel = nil;
-    CGRect lastActiveRect = CGRectNull;
     for (NSDictionary *entry in folderWindows) {
         NSString *label = entry[@"label"];
         NSValue *rectVal = entry[@"rect"];
@@ -742,19 +1091,13 @@ static NSString *MLCursorBoundsKey(CGRect r) {
         if (rect.size.width < 200.0 || rect.size.height < 150.0) {
             continue;
         }
-        NSString *key = MLCursorBoundsKey(rect);
-        NSMutableArray *arr = labelsByBoundsKey[key];
-        if (!arr) {
-            arr = [NSMutableArray array];
-            labelsByBoundsKey[key] = arr;
+        NSDictionary *prev = entryByLabel[label];
+        if (!prev || [entry[@"lastActive"] boolValue]) {
+            entryByLabel[label] = entry;
         }
-        if (![arr containsObject:label]) {
-            [arr addObject:label];
-        }
-        if ([entry[@"lastActive"] boolValue]) {
-            lastActiveLabel = label;
-            lastActiveRect = rect;
-        }
+    }
+    if (entryByLabel.count == 0) {
+        return @{};
     }
 
     NSArray<NSDictionary *> *cgWindows = [self cursorCGWindows];
@@ -762,92 +1105,57 @@ static NSString *MLCursorBoundsKey(CGRect r) {
         return @{};
     }
 
-    NSMutableDictionary<NSNumber *, NSString *> *out = [NSMutableDictionary dictionary];
-    NSMutableArray<NSDictionary *> *ambiguous = [NSMutableArray array];
+    NSMutableArray<NSDictionary *> *pairs = [NSMutableArray array];
     for (NSDictionary *win in cgWindows) {
         NSNumber *wid = win[@"wid"];
         NSValue *rectVal = win[@"rect"];
         if (!wid || !rectVal) {
             continue;
         }
-        CGRect rect = rectVal.rectValue;
-        NSString *key = MLCursorBoundsKey(rect);
-        NSArray<NSString *> *labels = labelsByBoundsKey[key];
-        if (labels.count == 1) {
-            out[wid] = labels[0];
-        } else if (labels.count > 1) {
-            [ambiguous addObject:@{@"wid" : wid, @"rect" : rectVal, @"labels" : labels}];
-        } else {
-            /* Try near-equal against each windowsState rect when quantization misses. */
-            NSString *matched = nil;
-            NSUInteger hits = 0;
-            for (NSDictionary *entry in folderWindows) {
-                NSValue *er = entry[@"rect"];
-                NSString *label = entry[@"label"];
-                if (!er || label.length == 0) {
-                    continue;
-                }
-                if (MLCursorRectsNearlyEqual(rect, er.rectValue)) {
-                    matched = label;
-                    hits += 1;
-                }
+        CGRect cgRect = rectVal.rectValue;
+        for (NSString *label in entryByLabel) {
+            NSDictionary *entry = entryByLabel[label];
+            CGRect folderRect = [entry[@"rect"] rectValue];
+            CGFloat score = MLCursorRectMatchScore(cgRect, folderRect);
+            if (score == CGFLOAT_MAX) {
+                continue;
             }
-            if (hits == 1 && matched.length > 0) {
-                out[wid] = matched;
-            } else if (hits > 1) {
-                NSMutableArray *labs = [NSMutableArray array];
-                for (NSDictionary *entry in folderWindows) {
-                    NSValue *er = entry[@"rect"];
-                    NSString *label = entry[@"label"];
-                    if (er && label.length > 0 &&
-                        MLCursorRectsNearlyEqual(rect, er.rectValue) &&
-                        ![labs containsObject:label]) {
-                        [labs addObject:label];
-                    }
-                }
-                [ambiguous addObject:@{@"wid" : wid, @"rect" : rectVal, @"labels" : labs}];
+            /* Prefer lastActive slightly when scores are close. */
+            if ([entry[@"lastActive"] boolValue]) {
+                score -= 2.0;
             }
+            [pairs addObject:@{
+                @"wid" : wid,
+                @"label" : label,
+                @"score" : @(score),
+            }];
         }
     }
 
-    /*
-     * Ambiguous geometry (several maximized folders share the same rect): only
-     * attach the lastActive folder to one unmatched window with that rect.
-     */
-    if (lastActiveLabel.length > 0 && !CGRectIsNull(lastActiveRect)) {
-        BOOL alreadyMapped = NO;
-        for (NSNumber *wid in out) {
-            if ([out[wid] isEqualToString:lastActiveLabel]) {
-                alreadyMapped = YES;
-                break;
-            }
+    [pairs sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        double sa = [a[@"score"] doubleValue];
+        double sb = [b[@"score"] doubleValue];
+        if (sa < sb) {
+            return NSOrderedAscending;
         }
-        if (!alreadyMapped) {
-            for (NSDictionary *amb in ambiguous) {
-                NSArray *labs = amb[@"labels"];
-                if (![labs containsObject:lastActiveLabel]) {
-                    continue;
-                }
-                NSNumber *wid = amb[@"wid"];
-                if (!out[wid]) {
-                    out[wid] = lastActiveLabel;
-                    break;
-                }
-            }
-            if (![out.allValues containsObject:lastActiveLabel]) {
-                for (NSDictionary *win in cgWindows) {
-                    NSNumber *wid = win[@"wid"];
-                    NSValue *rectVal = win[@"rect"];
-                    if (!wid || out[wid] || !rectVal) {
-                        continue;
-                    }
-                    if (MLCursorRectsNearlyEqual(rectVal.rectValue, lastActiveRect)) {
-                        out[wid] = lastActiveLabel;
-                        break;
-                    }
-                }
-            }
+        if (sa > sb) {
+            return NSOrderedDescending;
         }
+        return NSOrderedSame;
+    }];
+
+    NSMutableDictionary<NSNumber *, NSString *> *out = [NSMutableDictionary dictionary];
+    NSMutableSet<NSString *> *usedLabels = [NSMutableSet set];
+    NSMutableSet<NSNumber *> *usedWids = [NSMutableSet set];
+    for (NSDictionary *pair in pairs) {
+        NSNumber *wid = pair[@"wid"];
+        NSString *label = pair[@"label"];
+        if ([usedWids containsObject:wid] || [usedLabels containsObject:label]) {
+            continue;
+        }
+        out[wid] = label;
+        [usedWids addObject:wid];
+        [usedLabels addObject:label];
     }
     return out;
 }
@@ -1919,6 +2227,10 @@ static NSString *MLCursorBoundsKey(CGRect r) {
                         id status = dict[@"status"];
                         result.endedStatus =
                             [status isKindOfClass:[NSString class]] ? status : nil;
+                        id err = dict[@"error"];
+                        if ([err isKindOfClass:[NSString class]]) {
+                            result.endedError = (NSString *)err;
+                        }
                         result.lastLineKind = @"turn_ended";
                         return result;
                     }

@@ -18,6 +18,13 @@ typedef NS_ENUM(NSInteger, MLTaskbarAudioState) {
     MLTaskbarAudioMuted,
 };
 
+/** Short-lived flash after Cursor (or similar) AI turn ends. */
+typedef NS_ENUM(NSInteger, MLTaskbarAttention) {
+    MLTaskbarAttentionNone = 0,
+    MLTaskbarAttentionSuccess,
+    MLTaskbarAttentionError,
+};
+
 typedef NS_ENUM(NSInteger, MLTaskbarChipZone) {
     MLTaskbarChipZoneNone = 0,
     MLTaskbarChipZonePin,
@@ -53,8 +60,12 @@ typedef NS_ENUM(NSInteger, MLTaskbarMenuAction) {
 @property (nonatomic, assign) NSUInteger seenOrder;
 /** Per-process audio indicator (shared across chips with same pid). */
 @property (nonatomic, assign) MLTaskbarAudioState audioState;
-/** AI conversation or tool execution is in progress (Zed). */
+/** AI conversation or tool execution is in progress (Zed / Cursor). */
 @property (nonatomic, assign) BOOL busy;
+/** Brief success/error flash after a Cursor turn ends (mutually exclusive with busy). */
+@property (nonatomic, assign) MLTaskbarAttention attention;
+/** Epoch seconds; attention clears when now >= this (0 = unset). */
+@property (nonatomic, assign) NSTimeInterval attentionUntil;
 @end
 
 /** Live flags for context menu (read at popup time). index < 0 = empty bar. */
@@ -144,7 +155,7 @@ typedef NS_ENUM(NSInteger, MLTaskbarMenuAction) {
  */
 - (void)reloadIconsFromApps;
 
-/** Re-evaluate the AI busy spinner after item busy flags change. */
+/** Re-evaluate the AI busy spinner / attention pulse after item flags change. */
 - (void)refreshBusyAnimation;
 
 @property (nonatomic, assign) CGFloat iconSize;

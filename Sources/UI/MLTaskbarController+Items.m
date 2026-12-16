@@ -170,6 +170,32 @@
     }
 }
 
+- (void)applyCursorAttentionOntoItem:(MLTaskbarItem *)it {
+    if (!it || !self.cursorActivity || !self.aiActivityIndicatorEnabled) {
+        it.attention = MLTaskbarAttentionNone;
+        it.attentionUntil = 0;
+        return;
+    }
+    if (it.busy) {
+        it.attention = MLTaskbarAttentionNone;
+        it.attentionUntil = 0;
+        return;
+    }
+    MLCursorTurnOutcome outcome = MLCursorTurnOutcomeSuccess;
+    NSTimeInterval until = 0;
+    if (![self.cursorActivity attentionOutcomeForWindowID:it.windowID
+                                                    title:it.title
+                                                  outcome:&outcome
+                                                expiresAt:&until]) {
+        it.attention = MLTaskbarAttentionNone;
+        it.attentionUntil = 0;
+        return;
+    }
+    it.attention = (outcome == MLCursorTurnOutcomeError) ? MLTaskbarAttentionError
+                                                         : MLTaskbarAttentionSuccess;
+    it.attentionUntil = until;
+}
+
 - (void)applyAIBusyStateOntoItemArray:(NSArray<MLTaskbarItem *> *)items {
     if (items.count == 0) {
         return;
@@ -177,6 +203,8 @@
     if (!self.aiActivityIndicatorEnabled || (!self.zedActivity && !self.cursorActivity)) {
         for (MLTaskbarItem *it in items) {
             it.busy = NO;
+            it.attention = MLTaskbarAttentionNone;
+            it.attentionUntil = 0;
         }
         return;
     }
@@ -186,6 +214,8 @@
     for (MLTaskbarItem *it in items) {
         if (it.kind != MLTaskbarItemRunningWindow) {
             it.busy = NO;
+            it.attention = MLTaskbarAttentionNone;
+            it.attentionUntil = 0;
             continue;
         }
         if (it.bundleID.length == 0) {
@@ -194,21 +224,34 @@
         if ([self isZedItemPath:it.path bundleID:it.bundleID]) {
             [zedItems addObject:it];
             it.busy = [self.zedActivity isBusyForWindowTitle:it.title];
+            it.attention = MLTaskbarAttentionNone;
+            it.attentionUntil = 0;
             continue;
         }
         if ([self isCursorItemPath:it.path bundleID:it.bundleID]) {
             [cursorItems addObject:it];
             it.busy = [self.cursorActivity isBusyForWindowID:it.windowID title:it.title];
+            [self applyCursorAttentionOntoItem:it];
             continue;
         }
         it.busy = NO;
+        it.attention = MLTaskbarAttentionNone;
+        it.attentionUntil = 0;
     }
 
     [self applyAIBusyFallbackToItems:zedItems anyBusy:self.zedActivity.hasAnyBusy];
     [self applyAIBusyFallbackToItems:cursorItems anyBusy:self.cursorActivity.hasAnyBusy];
+    for (MLTaskbarItem *it in cursorItems) {
+        [self applyCursorAttentionOntoItem:it];
+    }
+    /*
+     * Do NOT fall back attention onto "the only Cursor chip on this bar" —
+     * other bars / sibling windows would falsely flash. Attention requires
+     * title or recorded windowID match inside the monitor.
+     */
 }
 
-/** Refresh AI busy spinners without rebuilding chips. */
+/** Refresh AI busy spinners / attention flash without rebuilding chips. */
 - (void)applyAIBusyBadgesFromMonitor {
     if (self.itemsFrozenForDesktopReveal) {
         for (NSNumber *sid in self.frozenItemsByScreenID) {
@@ -217,22 +260,27 @@
     }
     for (MLTaskbarScreenBar *bar in self.bars) {
         NSArray<MLTaskbarItem *> *shown = bar.barView.items;
-        NSMutableArray<NSNumber *> *before = [NSMutableArray arrayWithCapacity:shown.count];
+        NSMutableArray<NSNumber *> *beforeBusy =
+            [NSMutableArray arrayWithCapacity:shown.count];
+        NSMutableArray<NSNumber *> *beforeAtt =
+            [NSMutableArray arrayWithCapacity:shown.count];
         for (MLTaskbarItem *it in shown) {
-            [before addObject:@(it.busy ? 1 : 0)];
+            [beforeBusy addObject:@(it.busy ? 1 : 0)];
+            [beforeAtt addObject:@(it.attention)];
         }
         [self applyAIBusyStateOntoItemArray:shown];
         [self applyAIBusyStateOntoItemArray:bar.pendingItems];
-        BOOL changed = before.count != shown.count;
+        BOOL changed = beforeBusy.count != shown.count;
         if (!changed) {
             for (NSUInteger i = 0; i < shown.count; i++) {
-                if (before[i].boolValue != shown[i].busy) {
+                if (beforeBusy[i].boolValue != shown[i].busy ||
+                    beforeAtt[i].integerValue != shown[i].attention) {
                     changed = YES;
                     break;
                 }
             }
         }
-        if (changed) {
+        if (changed || self.cursorActivity.hasAnyAttention) {
             [bar.barView refreshBusyAnimation];
         }
     }
@@ -709,6 +757,8 @@
         c.seenOrder = it.seenOrder;
         c.audioState = it.audioState;
         c.busy = it.busy;
+        c.attention = it.attention;
+        c.attentionUntil = it.attentionUntil;
         [out addObject:c];
     }
     return out;

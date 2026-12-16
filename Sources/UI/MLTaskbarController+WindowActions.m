@@ -784,7 +784,14 @@
     if (index < 0 || index >= (NSInteger)view.items.count) {
         return;
     }
-    [self activateOrLaunchItem:view.items[(NSUInteger)index]];
+    MLTaskbarItem *item = view.items[(NSUInteger)index];
+    if (item.attention != MLTaskbarAttentionNone && self.cursorActivity) {
+        [self.cursorActivity clearAttentionForWindowID:item.windowID title:item.title];
+        item.attention = MLTaskbarAttentionNone;
+        item.attentionUntil = 0;
+        [view refreshBusyAnimation];
+    }
+    [self activateOrLaunchItem:item];
 }
 
 /** File-drag hover on a chip → bring that app front immediately (never soft-min). */
