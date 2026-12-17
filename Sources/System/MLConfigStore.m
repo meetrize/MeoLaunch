@@ -38,6 +38,7 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
 @property (nonatomic, copy, readwrite) NSArray<NSString *> *scanRoots;
 @property (nonatomic, assign, readwrite) NSInteger scanRefreshSeconds;
 @property (nonatomic, assign, readwrite) BOOL taskbarEnabled;
+@property (nonatomic, assign, readwrite) BOOL hideSystemDock;
 @property (nonatomic, assign, readwrite) BOOL taskbarAudioIndicatorEnabled;
 @property (nonatomic, assign, readwrite) BOOL taskbarAIActivityIndicatorEnabled;
 @property (nonatomic, assign, readwrite) BOOL taskbarChipLocatorButtonEnabled;
@@ -231,6 +232,7 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
     self.scanRoots = [[self class] builtInScanRoots];
     self.scanRefreshSeconds = 60;
     self.taskbarEnabled = YES;
+    self.hideSystemDock = NO;
     self.taskbarAudioIndicatorEnabled = YES;
     self.taskbarAIActivityIndicatorEnabled = YES;
     self.taskbarChipLocatorButtonEnabled = YES;
@@ -401,6 +403,9 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
         if (tb[@"enabled"]) {
             self.taskbarEnabled = [tb[@"enabled"] boolValue];
         }
+        if (tb[@"hide_system_dock"]) {
+            self.hideSystemDock = [tb[@"hide_system_dock"] boolValue];
+        }
         if (tb[@"audio_indicator"]) {
             self.taskbarAudioIndicatorEnabled = [tb[@"audio_indicator"] boolValue];
         }
@@ -508,6 +513,7 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
         },
         @"taskbar" : @{
             @"enabled" : @(self.taskbarEnabled),
+            @"hide_system_dock" : @(self.hideSystemDock),
             @"audio_indicator" : @(self.taskbarAudioIndicatorEnabled),
             @"ai_activity_indicator" : @(self.taskbarAIActivityIndicatorEnabled),
             @"chip_locator_button" : @(self.taskbarChipLocatorButtonEnabled),
@@ -850,6 +856,15 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
         return;
     }
     self.taskbarEnabled = enabled;
+    [self notifyChanged];
+    [self scheduleSave];
+}
+
+- (void)updateHideSystemDock:(BOOL)hidden {
+    if (self.hideSystemDock == hidden) {
+        return;
+    }
+    self.hideSystemDock = hidden;
     [self notifyChanged];
     [self scheduleSave];
 }

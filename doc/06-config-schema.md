@@ -72,6 +72,7 @@
   },
   "taskbar": {
     "enabled": true,
+    "hide_system_dock": false,
     "audio_indicator": true,
     "ai_activity_indicator": true,
     "chip_locator_button": true,
@@ -106,6 +107,7 @@
 | `ui.lsuielement` | bool | 不进 Dock（改后需重启生效） |
 | `ui.overlay_icon_cache_max` | int | Overlay 图标 LRU 上限（32–256，默认 128） |
 | `taskbar.enabled` | bool | 是否显示任务栏（默认 true） |
+| `taskbar.hide_system_dock` | bool | 隐藏系统程序坞并抑制边缘唤出（默认 false；⌥⌘D 仍可临时显示） |
 | `taskbar.audio_indicator` | bool | 任务芯片声音指示（默认 true） |
 | `taskbar.ai_activity_indicator` | bool | Zed / Cursor 芯片 AI 对话/处理转圈指示（默认 true，见 [23-zed-ai-activity.md](./23-zed-ai-activity.md)、[24-cursor-ai-activity.md](./24-cursor-ai-activity.md)） |
 | `taskbar.chip_locator_button` | bool | 任务栏最左侧「快速定位」搜索按钮（默认 true） |

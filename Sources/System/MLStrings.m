@@ -613,6 +613,34 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *sTable;
             @"en" : @"Show AI activity spinner on taskbar chips (Zed / Cursor)",
             @"zh" : @"任务栏芯片显示 AI 对话/处理指示（Zed / Cursor）",
         },
+        @"prefs.hide_system_dock" : @{
+            @"en" : @"Hide macOS Dock (no edge reveal)",
+            @"zh" : @"隐藏 macOS 程序坞（底部边缘也不弹出）",
+        },
+        @"prefs.hide_system_dock_hint" : @{
+            @"en" : @"Turns on Dock auto-hide and sets a very long edge delay so the Dock stays away while MeoLaunch’s taskbar is in use. Press ⌥⌘D to show the Dock temporarily. Turning this off restores your previous Dock settings.",
+            @"zh" : @"开启程序坞自动隐藏，并将边缘唤出延迟设得极长，避免鼠标移到屏幕边缘时弹出。需要时可按 ⌥⌘D 临时显示。关闭本选项会恢复你原先的程序坞设置。",
+        },
+        @"prefs.tab.general" : @{
+            @"en" : @"General",
+            @"zh" : @"通用",
+        },
+        @"prefs.tab.overlay" : @{
+            @"en" : @"Launcher",
+            @"zh" : @"启动台",
+        },
+        @"prefs.tab.hotkeys" : @{
+            @"en" : @"Hotkeys",
+            @"zh" : @"快捷触发",
+        },
+        @"prefs.tab.taskbar" : @{
+            @"en" : @"Taskbar",
+            @"zh" : @"任务栏",
+        },
+        @"prefs.tab.performance" : @{
+            @"en" : @"Performance",
+            @"zh" : @"性能",
+        },
         @"prefs.section.hidden_chips" : @{
             @"en" : @"Hidden Task Chips",
             @"zh" : @"已隐藏的任务芯片",

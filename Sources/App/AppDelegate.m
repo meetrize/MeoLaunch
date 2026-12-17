@@ -12,6 +12,7 @@
 #import "MLMemoryStatusController.h"
 #import "MLOverlayController.h"
 #import "MLPrefsWindow.h"
+#import "MLSystemDockHider.h"
 #import "MLRunningAppsMonitor.h"
 #import "MLStrings.h"
 #import "MLTaskbarController.h"
@@ -172,6 +173,7 @@
         [self.taskbar start];
     }
     [self applyMemoryStatusFromConfig];
+    [self applySystemDockHideFromConfig];
     [self setupIdleMemoryReclaimer];
 
     NSLog(@"[MeoLaunch] ready — layout + configurable scan roots + taskbar");
@@ -249,16 +251,22 @@
         self.taskbar.enabled = NO;
     }
     [self applyMemoryStatusFromConfig];
+    [self applySystemDockHideFromConfig];
     [self syncAppScanWatcherPaths];
     [self applyScanRefreshTimer];
 
     [self.overlay reloadWithAppIndex:&_appIndex];
-    NSLog(@"[MeoLaunch] config applied live (%dx%d) taskbar=%d poll=%.2f icons=%lu mem%%=%d",
+    NSLog(@"[MeoLaunch] config applied live (%dx%d) taskbar=%d dockHide=%d poll=%.2f icons=%lu mem%%=%d",
           self.config.gridConfig.cols, self.config.gridConfig.rows,
           (int)self.config.taskbarEnabled,
+          (int)self.config.hideSystemDock,
           self.config.taskbarWindowPollSeconds,
           (unsigned long)self.config.overlayIconCacheMax,
           (int)self.config.memoryFreeEnabled);
+}
+
+- (void)applySystemDockHideFromConfig {
+    [MLSystemDockHider setSystemDockHidden:self.config.hideSystemDock];
 }
 
 - (void)applyMemoryStatusFromConfig {

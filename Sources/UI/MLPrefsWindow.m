@@ -25,11 +25,13 @@
 @property (nonatomic, weak) MLConfigStore *config;
 @property (nonatomic, weak) MLTaskbarHideStore *hideStore;
 @property (nonatomic, strong) NSWindow *window;
-@property (nonatomic, strong) NSScrollView *outerScroll;
+@property (nonatomic, strong) NSTabView *tabView;
 @property (nonatomic, strong) NSView *bottomBar;
-@property (nonatomic, strong) NSTextField *sectionGeneral;
-@property (nonatomic, strong) NSTextField *sectionHot;
-@property (nonatomic, strong) NSTextField *sectionPerf;
+@property (nonatomic, strong) NSTabViewItem *tabGeneral;
+@property (nonatomic, strong) NSTabViewItem *tabOverlay;
+@property (nonatomic, strong) NSTabViewItem *tabHotkeys;
+@property (nonatomic, strong) NSTabViewItem *tabTaskbar;
+@property (nonatomic, strong) NSTabViewItem *tabPerformance;
 @property (nonatomic, strong) NSTextField *sectionHiddenChips;
 @property (nonatomic, strong) NSTextField *languageLabel;
 @property (nonatomic, strong) NSPopUpButton *languagePopup;
@@ -62,6 +64,8 @@
 @property (nonatomic, strong) NSButton *taskbarEnabled;
 @property (nonatomic, strong) NSButton *taskbarAudioIndicator;
 @property (nonatomic, strong) NSButton *taskbarAIActivityIndicator;
+@property (nonatomic, strong) NSButton *hideSystemDock;
+@property (nonatomic, strong) NSTextField *hideSystemDockHint;
 @property (nonatomic, strong) NSButton *memoryFreeEnabled;
 @property (nonatomic, strong) NSTextField *pollLabel;
 @property (nonatomic, strong) NSSlider *pollSlider;
@@ -93,13 +97,13 @@
 
 @implementation MLPrefsWindow
 
-static const CGFloat kPrefsWinW = 820;
-static const CGFloat kPrefsWinH = 720;
-static const CGFloat kPrefsMinW = 760;
-static const CGFloat kPrefsMinH = 640;
+static const CGFloat kPrefsWinW = 860;
+static const CGFloat kPrefsWinH = 640;
+static const CGFloat kPrefsMinW = 800;
+static const CGFloat kPrefsMinH = 560;
 static const CGFloat kPrefsBottomBarH = 52;
 static const CGFloat kPrefsPad = 20;
-static const CGFloat kPrefsContentW = 780;
+static const CGFloat kPrefsContentW = 820;
 static const CGFloat kPrefsColGap = 20;
 /** Wide enough for zh「叠层图标缓存」/ en「Overlay display」. */
 static const CGFloat kPrefsLabelW = 128;
@@ -256,7 +260,6 @@ static const CGFloat kPrefsValueW = 48;
     self.doneBtn.autoresizingMask = NSViewMinXMargin;
     [bar addSubview:self.doneBtn];
 
-    /* Esc closes prefs unless hotkey recorder consumes it while recording. */
     NSButton *escClose = [NSButton buttonWithTitle:@""
                                             target:self
                                             action:@selector(done:)];
@@ -269,22 +272,83 @@ static const CGFloat kPrefsValueW = 48;
     barLine.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
     [bar addSubview:barLine];
 
-    NSRect scrollFrame = NSMakeRect(0, barH, NSWidth(content.bounds), NSHeight(content.bounds) - barH);
-    NSScrollView *outerScroll = [[NSScrollView alloc] initWithFrame:scrollFrame];
-    outerScroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    outerScroll.hasVerticalScroller = YES;
-    outerScroll.hasHorizontalScroller = NO;
-    outerScroll.autohidesScrollers = YES;
-    outerScroll.borderType = NSNoBorder;
-    outerScroll.drawsBackground = NO;
-    self.outerScroll = outerScroll;
+    NSRect tabFrame = NSMakeRect(12, barH + 8, NSWidth(content.bounds) - 24,
+                                 NSHeight(content.bounds) - barH - 16);
+    NSTabView *tabs = [[NSTabView alloc] initWithFrame:tabFrame];
+    tabs.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    tabs.tabViewType = NSTopTabsBezelBorder;
+    tabs.allowsTruncatedLabels = NO;
+    self.tabView = tabs;
 
+    self.tabGeneral = [self makePrefsTabLabeled:@""
+                                      builder:^CGFloat(MLPrefsFormView *c, CGFloat y) {
+        return [self populateGeneralTab:c startY:y];
+    }];
+    self.tabOverlay = [self makePrefsTabLabeled:@""
+                                      builder:^CGFloat(MLPrefsFormView *c, CGFloat y) {
+        return [self populateOverlayTab:c startY:y];
+    }];
+    self.tabHotkeys = [self makePrefsTabLabeled:@""
+                                      builder:^CGFloat(MLPrefsFormView *c, CGFloat y) {
+        return [self populateHotkeysTab:c startY:y];
+    }];
+    self.tabTaskbar = [self makePrefsTabLabeled:@""
+                                      builder:^CGFloat(MLPrefsFormView *c, CGFloat y) {
+        return [self populateTaskbarTab:c startY:y];
+    }];
+    self.tabPerformance = [self makePrefsTabLabeled:@""
+                                          builder:^CGFloat(MLPrefsFormView *c, CGFloat y) {
+        return [self populatePerformanceTab:c startY:y];
+    }];
+
+    [tabs addTabViewItem:self.tabGeneral];
+    [tabs addTabViewItem:self.tabOverlay];
+    [tabs addTabViewItem:self.tabHotkeys];
+    [tabs addTabViewItem:self.tabTaskbar];
+    [tabs addTabViewItem:self.tabPerformance];
+
+    [content addSubview:tabs];
+    [content addSubview:bar];
+
+    [w setContentSize:NSMakeSize(kPrefsWinW, kPrefsWinH)];
+    bar.frame = NSMakeRect(0, 0, kPrefsWinW, barH);
+    self.doneBtn.frame = NSMakeRect(kPrefsWinW - kPrefsPad - 100, 12, 100, 28);
+    tabs.frame = NSMakeRect(12, barH + 8, kPrefsWinW - 24, kPrefsWinH - barH - 16);
+
+    self.window = w;
+    [self applyLocalizedStrings];
+}
+
+- (NSTabViewItem *)makePrefsTabLabeled:(NSString *)label
+                              builder:(CGFloat (^)(MLPrefsFormView *form, CGFloat y))builder {
+    NSTabViewItem *item = [[NSTabViewItem alloc] initWithIdentifier:label ?: @"tab"];
+    item.label = label.length ? label : @" ";
+
+    NSView *host = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, kPrefsContentW, 400)];
+    host.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:host.bounds];
+    scroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    scroll.hasVerticalScroller = YES;
+    scroll.hasHorizontalScroller = NO;
+    scroll.autohidesScrollers = YES;
+    scroll.borderType = NSNoBorder;
+    scroll.drawsBackground = NO;
+
+    MLPrefsFormView *form = [[MLPrefsFormView alloc] initWithFrame:NSMakeRect(0, 0, kPrefsContentW, 10)];
     CGFloat y = kPrefsPad;
-    MLPrefsFormView *c = [[MLPrefsFormView alloc] initWithFrame:NSMakeRect(0, 0, kPrefsContentW, 10)];
+    if (builder) {
+        y = builder(form, y);
+    }
+    y += kPrefsPad;
+    form.frame = NSMakeRect(0, 0, kPrefsContentW, y);
+    scroll.documentView = form;
+    [host addSubview:scroll];
+    item.view = host;
+    return item;
+}
 
-    /* —— General —— */
-    self.sectionGeneral = [self makeSectionTitle:@"" atY:&y inView:c];
-
+- (CGFloat)populateGeneralTab:(MLPrefsFormView *)c startY:(CGFloat)y {
     NSRect left, right;
     [self splitColumnsAtY:y height:28 left:&left right:&right];
     self.languageLabel = [self makeLabel:@"" frame:NSZeroRect];
@@ -303,8 +367,35 @@ static const CGFloat kPrefsValueW = 48;
     self.overlayScreenPopup.action = @selector(overlayScreenChanged:);
     [c addSubview:self.overlayScreenPopup];
     [self placeLabel:self.overlayScreenLabel control:self.overlayScreenPopup inRect:right];
-    y += 34;
+    y += 40;
 
+    self.launchAtLoginCheckbox = [NSButton checkboxWithTitle:@""
+                                                      target:self
+                                                      action:@selector(launchAtLoginChanged:)];
+    self.launchAtLoginCheckbox.frame =
+        NSMakeRect(kPrefsPad, y, kPrefsContentW - kPrefsPad * 2, 24);
+    [c addSubview:self.launchAtLoginCheckbox];
+    y += 30;
+
+    self.memoryFreeEnabled = [NSButton checkboxWithTitle:@""
+                                                  target:self
+                                                  action:@selector(prefsChanged:)];
+    self.memoryFreeEnabled.frame = NSMakeRect(kPrefsPad, y, kPrefsContentW - kPrefsPad * 2, 24);
+    [c addSubview:self.memoryFreeEnabled];
+    y += 36;
+
+    self.pathLabel = [self makeLabel:@"" frame:NSMakeRect(kPrefsPad, y, kPrefsContentW - kPrefsPad * 2, 16)];
+    self.pathLabel.font = [NSFont systemFontOfSize:10];
+    self.pathLabel.textColor = [NSColor secondaryLabelColor];
+    self.pathLabel.maximumNumberOfLines = 1;
+    self.pathLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    [c addSubview:self.pathLabel];
+    y += 24;
+    return y;
+}
+
+- (CGFloat)populateOverlayTab:(MLPrefsFormView *)c startY:(CGFloat)y {
+    NSRect left, right;
     [self splitColumnsAtY:y height:28 left:&left right:&right];
     self.colsLabel = [self makeLabel:@"" frame:NSZeroRect];
     self.colsSlider = [self makeIntSliderMin:4 max:10 action:@selector(colsChanged:)];
@@ -359,217 +450,9 @@ static const CGFloat kPrefsValueW = 48;
               slider:self.opacitySlider
                value:self.opacityValueLabel
               inRect:right];
-    y += 34;
+    y += 40;
 
-    [self splitColumnsAtY:y height:24 left:&left right:&right];
-    self.launchAtLoginCheckbox = [NSButton checkboxWithTitle:@""
-                                                      target:self
-                                                      action:@selector(launchAtLoginChanged:)];
-    self.launchAtLoginCheckbox.frame = left;
-    [c addSubview:self.launchAtLoginCheckbox];
-    self.taskbarEnabled = [NSButton checkboxWithTitle:@""
-                                               target:self
-                                               action:@selector(prefsChanged:)];
-    self.taskbarEnabled.frame = right;
-    [c addSubview:self.taskbarEnabled];
-    y += 28;
-
-    self.taskbarAudioIndicator = [NSButton checkboxWithTitle:@""
-                                                      target:self
-                                                      action:@selector(prefsChanged:)];
-    self.taskbarAudioIndicator.frame = NSMakeRect(kPrefsPad, y, kPrefsContentW - kPrefsPad * 2, 24);
-    [c addSubview:self.taskbarAudioIndicator];
-    y += 28;
-
-    self.taskbarAIActivityIndicator = [NSButton checkboxWithTitle:@""
-                                                           target:self
-                                                           action:@selector(prefsChanged:)];
-    self.taskbarAIActivityIndicator.frame =
-        NSMakeRect(kPrefsPad, y, kPrefsContentW - kPrefsPad * 2, 24);
-    [c addSubview:self.taskbarAIActivityIndicator];
-    y += 28;
-
-    self.memoryFreeEnabled = [NSButton checkboxWithTitle:@""
-                                                  target:self
-                                                  action:@selector(prefsChanged:)];
-    self.memoryFreeEnabled.frame = NSMakeRect(kPrefsPad, y, kPrefsContentW - kPrefsPad * 2, 24);
-    [c addSubview:self.memoryFreeEnabled];
-    y += 30;
-
-    /* —— Hot corner & shortcut —— */
-    self.sectionHot = [self makeSectionTitle:@"" atY:&y inView:c];
-
-    [self splitColumnsAtY:y height:28 left:&left right:&right];
-    self.hotCornerEnabled = [NSButton checkboxWithTitle:@""
-                                                 target:self
-                                                 action:@selector(prefsChanged:)];
-    self.hotCornerEnabled.frame = left;
-    [c addSubview:self.hotCornerEnabled];
-
-    /* Right: corner popup + size field (compact; checkbox carries the meaning). */
-    CGFloat popupW = floor(NSWidth(right) * 0.58);
-    self.hotCornerLabel = [self makeLabel:@"" frame:NSMakeRect(NSMinX(right), NSMinY(right) + 2, 1, 20)];
-    self.hotCornerLabel.hidden = YES;
-    [c addSubview:self.hotCornerLabel];
-    self.cornerPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(NSMinX(right), NSMinY(right), popupW, 26)
-                                                  pullsDown:NO];
-    [self.cornerPopup addItemsWithTitles:@[ @"", @"", @"", @"", @"" ]];
-    self.cornerPopup.target = self;
-    self.cornerPopup.action = @selector(prefsChanged:);
-    [c addSubview:self.cornerPopup];
-    CGFloat sizeX = NSMinX(right) + popupW + 6;
-    self.sizeLabel = [self makeLabel:@"" frame:NSMakeRect(sizeX, NSMinY(right) + 2, 28, 20)];
-    [c addSubview:self.sizeLabel];
-    self.sizeField = [self makeField:NSMakeRect(sizeX + 30, NSMinY(right), NSMaxX(right) - (sizeX + 30), 24)];
-    self.sizeField.delegate = self;
-    self.sizeField.target = self;
-    self.sizeField.action = @selector(prefsChanged:);
-    [c addSubview:self.sizeField];
-    y += 34;
-
-    /* Full-width rows: checkbox (feature) + recorder button (current combo / click to rebind). */
-    __weak typeof(self) weakSelf = self;
-    CGFloat hotkeyRowW = kPrefsContentW - kPrefsPad * 2;
-    CGFloat recorderW = 168;
-    CGFloat checkW = hotkeyRowW - recorderW - 12;
-
-    self.hotkeyEnabled = [NSButton checkboxWithTitle:@""
-                                              target:self
-                                              action:@selector(prefsChanged:)];
-    self.hotkeyEnabled.frame = NSMakeRect(kPrefsPad, y, checkW, 28);
-    [c addSubview:self.hotkeyEnabled];
-    self.hotkeyLabel = [self makeLabel:@"" frame:NSZeroRect];
-    self.hotkeyLabel.hidden = YES;
-    [c addSubview:self.hotkeyLabel];
-    self.hotkeyRecorder = [[MLHotKeyRecorder alloc] initWithFrame:NSMakeRect(kPrefsPad + checkW + 12, y, recorderW, 26)];
-    self.hotkeyRecorder.onChange = ^{
-        [weakSelf hotkeyRecorderChanged];
-    };
-    [c addSubview:self.hotkeyRecorder];
-    y += 34;
-
-    self.chipLocatorHotkeyEnabled = [NSButton checkboxWithTitle:@""
-                                                         target:self
-                                                         action:@selector(prefsChanged:)];
-    self.chipLocatorHotkeyEnabled.frame = NSMakeRect(kPrefsPad, y, checkW, 28);
-    [c addSubview:self.chipLocatorHotkeyEnabled];
-    self.chipLocatorHotkeyLabel = [self makeLabel:@"" frame:NSZeroRect];
-    self.chipLocatorHotkeyLabel.hidden = YES;
-    [c addSubview:self.chipLocatorHotkeyLabel];
-    self.chipLocatorHotkeyRecorder =
-        [[MLHotKeyRecorder alloc] initWithFrame:NSMakeRect(kPrefsPad + checkW + 12, y, recorderW, 26)];
-    self.chipLocatorHotkeyRecorder.onChange = ^{
-        [weakSelf hotkeyRecorderChanged];
-    };
-    [c addSubview:self.chipLocatorHotkeyRecorder];
-    y += 34;
-
-    /* —— Performance —— */
-    self.sectionPerf = [self makeSectionTitle:@"" atY:&y inView:c];
-
-    [self splitColumnsAtY:y height:28 left:&left right:&right];
-    self.pollLabel = [self makeLabel:@"" frame:NSZeroRect];
-    self.pollSlider = [NSSlider sliderWithValue:10
-                                       minValue:5
-                                       maxValue:50
-                                         target:self
-                                         action:@selector(pollChanged:)];
-    self.pollSlider.numberOfTickMarks = 10;
-    self.pollSlider.allowsTickMarkValuesOnly = NO;
-    self.pollSlider.tickMarkPosition = NSTickMarkPositionBelow;
-    self.pollValueLabel = [self makeLabel:@"1.0s" frame:NSZeroRect];
-    [c addSubview:self.pollLabel];
-    [c addSubview:self.pollSlider];
-    [c addSubview:self.pollValueLabel];
-    [self placeLabel:self.pollLabel slider:self.pollSlider value:self.pollValueLabel inRect:left];
-
-    self.iconCacheLabel = [self makeLabel:@"" frame:NSZeroRect];
-    self.iconCacheSlider = [self makeIntSliderMin:32 max:256 action:@selector(iconCacheChanged:)];
-    self.iconCacheSlider.numberOfTickMarks = 8;
-    self.iconCacheSlider.allowsTickMarkValuesOnly = YES;
-    self.iconCacheValueLabel = [self makeLabel:@"128" frame:NSZeroRect];
-    [c addSubview:self.iconCacheLabel];
-    [c addSubview:self.iconCacheSlider];
-    [c addSubview:self.iconCacheValueLabel];
-    [self placeLabel:self.iconCacheLabel
-              slider:self.iconCacheSlider
-               value:self.iconCacheValueLabel
-              inRect:right];
-    y += 36;
-
-    CGFloat refreshBtnW = 148;
-    self.refreshIconCacheBtn = [NSButton buttonWithTitle:@""
-                                                   target:self
-                                                   action:@selector(refreshIconCache:)];
-    self.refreshIconCacheBtn.bezelStyle = NSBezelStyleRounded;
-    self.refreshIconCacheBtn.frame = NSMakeRect(kPrefsPad, y, refreshBtnW, 28);
-    [c addSubview:self.refreshIconCacheBtn];
-    self.refreshIconCacheHint =
-        [self makeLabel:@""
-                  frame:NSMakeRect(kPrefsPad + refreshBtnW + 10,
-                                   y + 4,
-                                   kPrefsContentW - kPrefsPad * 2 - refreshBtnW - 10,
-                                   22)];
-    self.refreshIconCacheHint.font = [NSFont systemFontOfSize:11];
-    self.refreshIconCacheHint.textColor = [NSColor secondaryLabelColor];
-    self.refreshIconCacheHint.lineBreakMode = NSLineBreakByTruncatingTail;
-    [c addSubview:self.refreshIconCacheHint];
-    y += 36;
-
-    /* —— Hidden task chips —— */
-    self.sectionHiddenChips = [self makeSectionTitle:@"" atY:&y inView:c];
-
-    self.hiddenChipsHint = [self makeLabel:@"" frame:NSMakeRect(kPrefsPad, y, kPrefsContentW - kPrefsPad * 2, 28)];
-    self.hiddenChipsHint.font = [NSFont systemFontOfSize:11];
-    self.hiddenChipsHint.textColor = [NSColor secondaryLabelColor];
-    self.hiddenChipsHint.maximumNumberOfLines = 2;
-    self.hiddenChipsHint.lineBreakMode = NSLineBreakByWordWrapping;
-    [c addSubview:self.hiddenChipsHint];
-    y += 30;
-
-    CGFloat hiddenTableH = 92;
-    CGFloat hiddenBtnColW = 118;
-    CGFloat hiddenTableW = kPrefsContentW - kPrefsPad * 2 - hiddenBtnColW - 8;
-    NSScrollView *hiddenScroll =
-        [[NSScrollView alloc] initWithFrame:NSMakeRect(kPrefsPad, y, hiddenTableW, hiddenTableH)];
-    hiddenScroll.hasVerticalScroller = YES;
-    hiddenScroll.autohidesScrollers = YES;
-    hiddenScroll.borderType = NSBezelBorder;
-
-    NSTableView *hiddenTable = [[NSTableView alloc] initWithFrame:hiddenScroll.bounds];
-    NSTableColumn *hiddenCol = [[NSTableColumn alloc] initWithIdentifier:@"hiddenApp"];
-    hiddenCol.title = @"";
-    hiddenCol.width = hiddenTableW - 20;
-    [hiddenTable addTableColumn:hiddenCol];
-    hiddenTable.headerView = nil;
-    hiddenTable.rowHeight = 22;
-    hiddenTable.allowsEmptySelection = YES;
-    hiddenTable.allowsMultipleSelection = NO;
-    hiddenTable.dataSource = self;
-    hiddenTable.delegate = self;
-    hiddenScroll.documentView = hiddenTable;
-    self.hiddenChipsTable = hiddenTable;
-    [c addSubview:hiddenScroll];
-
-    CGFloat hiddenBx = kPrefsPad + hiddenTableW + 8;
-    self.showHiddenChipBtn = [NSButton buttonWithTitle:@""
-                                                target:self
-                                                action:@selector(showSelectedHiddenChip:)];
-    self.showHiddenChipBtn.frame = NSMakeRect(hiddenBx, y + hiddenTableH - 28, hiddenBtnColW, 26);
-    [c addSubview:self.showHiddenChipBtn];
-
-    self.hiddenChipsEmptyLabel =
-        [self makeLabel:@""
-                  frame:NSMakeRect(kPrefsPad + 8, y + (hiddenTableH - 16) / 2.0, hiddenTableW - 16, 16)];
-    self.hiddenChipsEmptyLabel.font = [NSFont systemFontOfSize:11];
-    self.hiddenChipsEmptyLabel.textColor = [NSColor secondaryLabelColor];
-    self.hiddenChipsEmptyLabel.alignment = NSTextAlignmentCenter;
-    [c addSubview:self.hiddenChipsEmptyLabel];
-    y += hiddenTableH + 10;
-
-    /* —— App folders —— */
     self.scanTitle = [self makeSectionTitle:@"" atY:&y inView:c];
-
     self.scanHint = [self makeLabel:@"" frame:NSMakeRect(kPrefsPad, y, kPrefsContentW - kPrefsPad * 2, 28)];
     self.scanHint.font = [NSFont systemFontOfSize:11];
     self.scanHint.textColor = [NSColor secondaryLabelColor];
@@ -591,7 +474,7 @@ static const CGFloat kPrefsValueW = 48;
     [c addSubview:self.extraLabel];
     y += 18;
 
-    CGFloat tableH = 92;
+    CGFloat tableH = 120;
     CGFloat btnColW = 118;
     CGFloat tableW = kPrefsContentW - kPrefsPad * 2 - btnColW - 8;
     NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(kPrefsPad, y, tableW, tableH)];
@@ -630,37 +513,221 @@ static const CGFloat kPrefsValueW = 48;
                                         action:@selector(rescanApps:)];
     self.rescanBtn.frame = NSMakeRect(bx, y + tableH - 88, btnColW, 26);
     [c addSubview:self.rescanBtn];
-    y += tableH + 10;
+    y += tableH + 12;
+    return y;
+}
 
-    self.pathLabel = [self makeLabel:@"" frame:NSMakeRect(kPrefsPad, y, kPrefsContentW - kPrefsPad * 2, 16)];
-    self.pathLabel.font = [NSFont systemFontOfSize:10];
-    self.pathLabel.textColor = [NSColor secondaryLabelColor];
-    self.pathLabel.maximumNumberOfLines = 1;
-    self.pathLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
-    [c addSubview:self.pathLabel];
+- (CGFloat)populateHotkeysTab:(MLPrefsFormView *)c startY:(CGFloat)y {
+    NSRect left, right;
+    [self splitColumnsAtY:y height:28 left:&left right:&right];
+    self.hotCornerEnabled = [NSButton checkboxWithTitle:@""
+                                                 target:self
+                                                 action:@selector(prefsChanged:)];
+    self.hotCornerEnabled.frame = left;
+    [c addSubview:self.hotCornerEnabled];
+
+    CGFloat popupW = floor(NSWidth(right) * 0.58);
+    self.hotCornerLabel = [self makeLabel:@"" frame:NSMakeRect(NSMinX(right), NSMinY(right) + 2, 1, 20)];
+    self.hotCornerLabel.hidden = YES;
+    [c addSubview:self.hotCornerLabel];
+    self.cornerPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(NSMinX(right), NSMinY(right), popupW, 26)
+                                                  pullsDown:NO];
+    [self.cornerPopup addItemsWithTitles:@[ @"", @"", @"", @"", @"" ]];
+    self.cornerPopup.target = self;
+    self.cornerPopup.action = @selector(prefsChanged:);
+    [c addSubview:self.cornerPopup];
+    CGFloat sizeX = NSMinX(right) + popupW + 6;
+    self.sizeLabel = [self makeLabel:@"" frame:NSMakeRect(sizeX, NSMinY(right) + 2, 28, 20)];
+    [c addSubview:self.sizeLabel];
+    self.sizeField = [self makeField:NSMakeRect(sizeX + 30, NSMinY(right), NSMaxX(right) - (sizeX + 30), 24)];
+    self.sizeField.delegate = self;
+    self.sizeField.target = self;
+    self.sizeField.action = @selector(prefsChanged:);
+    [c addSubview:self.sizeField];
+    y += 40;
+
+    __weak typeof(self) weakSelf = self;
+    CGFloat hotkeyRowW = kPrefsContentW - kPrefsPad * 2;
+    CGFloat recorderW = 168;
+    CGFloat checkW = hotkeyRowW - recorderW - 12;
+
+    self.hotkeyEnabled = [NSButton checkboxWithTitle:@""
+                                              target:self
+                                              action:@selector(prefsChanged:)];
+    self.hotkeyEnabled.frame = NSMakeRect(kPrefsPad, y, checkW, 28);
+    [c addSubview:self.hotkeyEnabled];
+    self.hotkeyLabel = [self makeLabel:@"" frame:NSZeroRect];
+    self.hotkeyLabel.hidden = YES;
+    [c addSubview:self.hotkeyLabel];
+    self.hotkeyRecorder = [[MLHotKeyRecorder alloc] initWithFrame:NSMakeRect(kPrefsPad + checkW + 12, y, recorderW, 26)];
+    self.hotkeyRecorder.onChange = ^{
+        [weakSelf hotkeyRecorderChanged];
+    };
+    [c addSubview:self.hotkeyRecorder];
+    y += 36;
+
+    self.chipLocatorHotkeyEnabled = [NSButton checkboxWithTitle:@""
+                                                         target:self
+                                                         action:@selector(prefsChanged:)];
+    self.chipLocatorHotkeyEnabled.frame = NSMakeRect(kPrefsPad, y, checkW, 28);
+    [c addSubview:self.chipLocatorHotkeyEnabled];
+    self.chipLocatorHotkeyLabel = [self makeLabel:@"" frame:NSZeroRect];
+    self.chipLocatorHotkeyLabel.hidden = YES;
+    [c addSubview:self.chipLocatorHotkeyLabel];
+    self.chipLocatorHotkeyRecorder =
+        [[MLHotKeyRecorder alloc] initWithFrame:NSMakeRect(kPrefsPad + checkW + 12, y, recorderW, 26)];
+    self.chipLocatorHotkeyRecorder.onChange = ^{
+        [weakSelf hotkeyRecorderChanged];
+    };
+    [c addSubview:self.chipLocatorHotkeyRecorder];
+    y += 36;
+    return y;
+}
+
+- (CGFloat)populateTaskbarTab:(MLPrefsFormView *)c startY:(CGFloat)y {
+    self.taskbarEnabled = [NSButton checkboxWithTitle:@""
+                                               target:self
+                                               action:@selector(prefsChanged:)];
+    self.taskbarEnabled.frame = NSMakeRect(kPrefsPad, y, kPrefsContentW - kPrefsPad * 2, 24);
+    [c addSubview:self.taskbarEnabled];
     y += 28;
 
-    c.frame = NSMakeRect(0, 0, kPrefsContentW, y);
-    outerScroll.documentView = c;
-    [content addSubview:outerScroll];
-    [content addSubview:bar];
+    self.taskbarAudioIndicator = [NSButton checkboxWithTitle:@""
+                                                      target:self
+                                                      action:@selector(prefsChanged:)];
+    self.taskbarAudioIndicator.frame = NSMakeRect(kPrefsPad, y, kPrefsContentW - kPrefsPad * 2, 24);
+    [c addSubview:self.taskbarAudioIndicator];
+    y += 28;
 
-    /* Size window so the form fits without a vertical scroller. */
-    CGFloat fitH = y + barH + 8;
-    if (fitH < kPrefsWinH) {
-        fitH = kPrefsWinH;
-    }
-    [w setContentSize:NSMakeSize(kPrefsWinW, fitH)];
-    bar.frame = NSMakeRect(0, 0, kPrefsWinW, barH);
-    self.doneBtn.frame = NSMakeRect(kPrefsWinW - kPrefsPad - 100, 12, 100, 28);
-    outerScroll.frame = NSMakeRect(0, barH, kPrefsWinW, fitH - barH);
-    outerScroll.hasVerticalScroller = YES;
-    outerScroll.autohidesScrollers = YES;
+    self.taskbarAIActivityIndicator = [NSButton checkboxWithTitle:@""
+                                                           target:self
+                                                           action:@selector(prefsChanged:)];
+    self.taskbarAIActivityIndicator.frame =
+        NSMakeRect(kPrefsPad, y, kPrefsContentW - kPrefsPad * 2, 24);
+    [c addSubview:self.taskbarAIActivityIndicator];
+    y += 28;
 
-    self.window = w;
+    self.hideSystemDock = [NSButton checkboxWithTitle:@""
+                                               target:self
+                                               action:@selector(prefsChanged:)];
+    self.hideSystemDock.frame = NSMakeRect(kPrefsPad, y, kPrefsContentW - kPrefsPad * 2, 24);
+    [c addSubview:self.hideSystemDock];
+    y += 26;
 
-    [self applyLocalizedStrings];
+    self.hideSystemDockHint =
+        [self makeLabel:@""
+                  frame:NSMakeRect(kPrefsPad + 22, y, kPrefsContentW - kPrefsPad * 2 - 22, 36)];
+    self.hideSystemDockHint.font = [NSFont systemFontOfSize:11];
+    self.hideSystemDockHint.textColor = [NSColor secondaryLabelColor];
+    self.hideSystemDockHint.maximumNumberOfLines = 3;
+    self.hideSystemDockHint.lineBreakMode = NSLineBreakByWordWrapping;
+    [c addSubview:self.hideSystemDockHint];
+    y += 44;
+
+    self.sectionHiddenChips = [self makeSectionTitle:@"" atY:&y inView:c];
+    self.hiddenChipsHint = [self makeLabel:@"" frame:NSMakeRect(kPrefsPad, y, kPrefsContentW - kPrefsPad * 2, 28)];
+    self.hiddenChipsHint.font = [NSFont systemFontOfSize:11];
+    self.hiddenChipsHint.textColor = [NSColor secondaryLabelColor];
+    self.hiddenChipsHint.maximumNumberOfLines = 2;
+    self.hiddenChipsHint.lineBreakMode = NSLineBreakByWordWrapping;
+    [c addSubview:self.hiddenChipsHint];
+    y += 30;
+
+    CGFloat hiddenTableH = 120;
+    CGFloat hiddenBtnColW = 118;
+    CGFloat hiddenTableW = kPrefsContentW - kPrefsPad * 2 - hiddenBtnColW - 8;
+    NSScrollView *hiddenScroll =
+        [[NSScrollView alloc] initWithFrame:NSMakeRect(kPrefsPad, y, hiddenTableW, hiddenTableH)];
+    hiddenScroll.hasVerticalScroller = YES;
+    hiddenScroll.autohidesScrollers = YES;
+    hiddenScroll.borderType = NSBezelBorder;
+
+    NSTableView *hiddenTable = [[NSTableView alloc] initWithFrame:hiddenScroll.bounds];
+    NSTableColumn *hiddenCol = [[NSTableColumn alloc] initWithIdentifier:@"hiddenApp"];
+    hiddenCol.title = @"";
+    hiddenCol.width = hiddenTableW - 20;
+    [hiddenTable addTableColumn:hiddenCol];
+    hiddenTable.headerView = nil;
+    hiddenTable.rowHeight = 22;
+    hiddenTable.allowsEmptySelection = YES;
+    hiddenTable.allowsMultipleSelection = NO;
+    hiddenTable.dataSource = self;
+    hiddenTable.delegate = self;
+    hiddenScroll.documentView = hiddenTable;
+    self.hiddenChipsTable = hiddenTable;
+    [c addSubview:hiddenScroll];
+
+    CGFloat hiddenBx = kPrefsPad + hiddenTableW + 8;
+    self.showHiddenChipBtn = [NSButton buttonWithTitle:@""
+                                                target:self
+                                                action:@selector(showSelectedHiddenChip:)];
+    self.showHiddenChipBtn.frame = NSMakeRect(hiddenBx, y + hiddenTableH - 28, hiddenBtnColW, 26);
+    [c addSubview:self.showHiddenChipBtn];
+
+    self.hiddenChipsEmptyLabel =
+        [self makeLabel:@""
+                  frame:NSMakeRect(kPrefsPad + 8, y + (hiddenTableH - 16) / 2.0, hiddenTableW - 16, 16)];
+    self.hiddenChipsEmptyLabel.font = [NSFont systemFontOfSize:11];
+    self.hiddenChipsEmptyLabel.textColor = [NSColor secondaryLabelColor];
+    self.hiddenChipsEmptyLabel.alignment = NSTextAlignmentCenter;
+    [c addSubview:self.hiddenChipsEmptyLabel];
+    y += hiddenTableH + 12;
+    return y;
 }
+
+- (CGFloat)populatePerformanceTab:(MLPrefsFormView *)c startY:(CGFloat)y {
+    NSRect left, right;
+    [self splitColumnsAtY:y height:28 left:&left right:&right];
+    self.pollLabel = [self makeLabel:@"" frame:NSZeroRect];
+    self.pollSlider = [NSSlider sliderWithValue:10
+                                       minValue:5
+                                       maxValue:50
+                                         target:self
+                                         action:@selector(pollChanged:)];
+    self.pollSlider.numberOfTickMarks = 10;
+    self.pollSlider.allowsTickMarkValuesOnly = NO;
+    self.pollSlider.tickMarkPosition = NSTickMarkPositionBelow;
+    self.pollValueLabel = [self makeLabel:@"1.0s" frame:NSZeroRect];
+    [c addSubview:self.pollLabel];
+    [c addSubview:self.pollSlider];
+    [c addSubview:self.pollValueLabel];
+    [self placeLabel:self.pollLabel slider:self.pollSlider value:self.pollValueLabel inRect:left];
+
+    self.iconCacheLabel = [self makeLabel:@"" frame:NSZeroRect];
+    self.iconCacheSlider = [self makeIntSliderMin:32 max:256 action:@selector(iconCacheChanged:)];
+    self.iconCacheSlider.numberOfTickMarks = 8;
+    self.iconCacheSlider.allowsTickMarkValuesOnly = YES;
+    self.iconCacheValueLabel = [self makeLabel:@"128" frame:NSZeroRect];
+    [c addSubview:self.iconCacheLabel];
+    [c addSubview:self.iconCacheSlider];
+    [c addSubview:self.iconCacheValueLabel];
+    [self placeLabel:self.iconCacheLabel
+              slider:self.iconCacheSlider
+               value:self.iconCacheValueLabel
+              inRect:right];
+    y += 40;
+
+    CGFloat refreshBtnW = 148;
+    self.refreshIconCacheBtn = [NSButton buttonWithTitle:@""
+                                                   target:self
+                                                   action:@selector(refreshIconCache:)];
+    self.refreshIconCacheBtn.bezelStyle = NSBezelStyleRounded;
+    self.refreshIconCacheBtn.frame = NSMakeRect(kPrefsPad, y, refreshBtnW, 28);
+    [c addSubview:self.refreshIconCacheBtn];
+    self.refreshIconCacheHint =
+        [self makeLabel:@""
+                  frame:NSMakeRect(kPrefsPad + refreshBtnW + 10,
+                                   y + 4,
+                                   kPrefsContentW - kPrefsPad * 2 - refreshBtnW - 10,
+                                   22)];
+    self.refreshIconCacheHint.font = [NSFont systemFontOfSize:11];
+    self.refreshIconCacheHint.textColor = [NSColor secondaryLabelColor];
+    self.refreshIconCacheHint.lineBreakMode = NSLineBreakByTruncatingTail;
+    [c addSubview:self.refreshIconCacheHint];
+    y += 40;
+    return y;
+}
+
 
 #pragma mark - Localization
 
@@ -669,9 +736,11 @@ static const CGFloat kPrefsValueW = 48;
         return;
     }
     self.window.title = [MLStrings t:@"prefs.title"];
-    self.sectionGeneral.stringValue = [MLStrings t:@"prefs.section.general"];
-    self.sectionHot.stringValue = [MLStrings t:@"prefs.section.hot"];
-    self.sectionPerf.stringValue = [MLStrings t:@"prefs.section.performance"];
+    self.tabGeneral.label = [MLStrings t:@"prefs.tab.general"];
+    self.tabOverlay.label = [MLStrings t:@"prefs.tab.overlay"];
+    self.tabHotkeys.label = [MLStrings t:@"prefs.tab.hotkeys"];
+    self.tabTaskbar.label = [MLStrings t:@"prefs.tab.taskbar"];
+    self.tabPerformance.label = [MLStrings t:@"prefs.tab.performance"];
     self.sectionHiddenChips.stringValue = [MLStrings t:@"prefs.section.hidden_chips"];
     self.hiddenChipsHint.stringValue = [MLStrings t:@"prefs.hidden_chips_hint"];
     self.hiddenChipsEmptyLabel.stringValue = [MLStrings t:@"prefs.hidden_chips_empty"];
@@ -710,6 +779,8 @@ static const CGFloat kPrefsValueW = 48;
     self.taskbarEnabled.title = [MLStrings t:@"prefs.taskbar_enabled"];
     self.taskbarAudioIndicator.title = [MLStrings t:@"prefs.taskbar_audio_indicator"];
     self.taskbarAIActivityIndicator.title = [MLStrings t:@"prefs.taskbar_ai_activity"];
+    self.hideSystemDock.title = [MLStrings t:@"prefs.hide_system_dock"];
+    self.hideSystemDockHint.stringValue = [MLStrings t:@"prefs.hide_system_dock_hint"];
     self.memoryFreeEnabled.title = [MLStrings t:@"prefs.memory_free_enabled"];
     self.pollLabel.stringValue = [MLStrings t:@"prefs.window_poll"];
     self.iconCacheLabel.stringValue = [MLStrings t:@"prefs.overlay_icon_cache"];
@@ -818,6 +889,7 @@ static const CGFloat kPrefsValueW = 48;
     self.taskbarEnabled.state = NSControlStateValueOn;
     self.taskbarAudioIndicator.state = NSControlStateValueOn;
     self.taskbarAIActivityIndicator.state = NSControlStateValueOn;
+    self.hideSystemDock.state = NSControlStateValueOff;
     self.memoryFreeEnabled.state = NSControlStateValueOff;
     self.pollSlider.doubleValue = 10;
     [self updatePollValueLabel];
@@ -1285,6 +1357,8 @@ static const CGFloat kPrefsValueW = 48;
         self.config.taskbarAudioIndicatorEnabled ? NSControlStateValueOn : NSControlStateValueOff;
     self.taskbarAIActivityIndicator.state =
         self.config.taskbarAIActivityIndicatorEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    self.hideSystemDock.state =
+        self.config.hideSystemDock ? NSControlStateValueOn : NSControlStateValueOff;
     BOOL audioOK = [MLAppAudioMuteController isAvailable];
     self.taskbarAudioIndicator.hidden = !audioOK;
     self.taskbarAudioIndicator.enabled = audioOK && self.config.taskbarEnabled;
@@ -1344,6 +1418,7 @@ static const CGFloat kPrefsValueW = 48;
     }
     [self.config updateTaskbarAIActivityIndicatorEnabled:
                      (self.taskbarAIActivityIndicator.state == NSControlStateValueOn)];
+    [self.config updateHideSystemDock:(self.hideSystemDock.state == NSControlStateValueOn)];
     [self.config updateMemoryFreeEnabled:(self.memoryFreeEnabled.state == NSControlStateValueOn)];
     [self.config updateTaskbarWindowPollSeconds:[self pollSecondsFromSlider]];
     [self.config updateOverlayIconCacheMax:(NSUInteger)lround(self.iconCacheSlider.doubleValue)];

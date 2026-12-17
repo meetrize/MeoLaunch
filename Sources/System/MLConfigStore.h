@@ -62,6 +62,11 @@ FOUNDATION_EXPORT NSNotificationName const MLConfigStoreScanRootsDidChangeNotifi
 
 /** Taskbar / performance (P2). */
 @property (nonatomic, assign, readonly) BOOL taskbarEnabled;
+/**
+ * Suppress macOS Dock edge reveal (autohide + long delay). Default NO.
+ * ⌥⌘D still toggles the Dock explicitly.
+ */
+@property (nonatomic, assign, readonly) BOOL hideSystemDock;
 /** Show sound indicator + mute on taskbar chips (doc/19); default YES. */
 @property (nonatomic, assign, readonly) BOOL taskbarAudioIndicatorEnabled;
 /** Show a spinner while Zed is generating or running agent tools; default YES. */
@@ -112,6 +117,7 @@ FOUNDATION_EXPORT NSNotificationName const MLConfigStoreScanRootsDidChangeNotifi
 - (NSScreen *)resolvedOverlayScreen;
 
 - (void)updateTaskbarEnabled:(BOOL)enabled;
+- (void)updateHideSystemDock:(BOOL)hidden;
 - (void)updateTaskbarAudioIndicatorEnabled:(BOOL)enabled;
 - (void)updateTaskbarAIActivityIndicatorEnabled:(BOOL)enabled;
 - (void)updateTaskbarChipLocatorButtonEnabled:(BOOL)enabled;
