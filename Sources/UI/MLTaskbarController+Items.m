@@ -1103,6 +1103,76 @@
     return out;
 }
 
+- (NSArray<MLTaskbarItem *> *)chipLocatorHiddenRunningItems {
+    if (!self.hideStore || self.hideStore.hiddenPaths.count == 0) {
+        return @[];
+    }
+    MLRunningAppsSnapshot *snap = self.monitor.snapshot;
+    if (!snap) {
+        return @[];
+    }
+
+    NSMutableArray<MLTaskbarItem *> *items = [NSMutableArray array];
+    NSMutableSet<NSString *> *pathsWithWindows = [NSMutableSet set];
+
+    for (MLTaskbarWindowInfo *w in snap.windows) {
+        if (w.path.length == 0 || ![self shouldSuppressHiddenChipForPath:w.path]) {
+            continue;
+        }
+        NSString *title = w.title;
+        if (title.length == 0) {
+            title = [self displayNameForPath:w.path] ?: w.path.lastPathComponent;
+        }
+        MLTaskbarItem *chip =
+            [self itemWithPath:w.path
+                           pid:w.pid
+                      windowID:w.windowID
+                         title:title
+                          kind:MLTaskbarItemRunningWindow
+                        pinned:NO
+                     minimized:w.minimized
+                        active:NO
+                     seenOrder:w.seenOrder];
+        chip.bundleID = [self bundleIDForItemPath:w.path fallback:w.bundleID];
+        [items addObject:chip];
+        [pathsWithWindows addObject:w.path.stringByStandardizingPath];
+    }
+
+    for (NSString *path in snap.runningAppPaths) {
+        if (path.length == 0 || ![self shouldSuppressHiddenChipForPath:path]) {
+            continue;
+        }
+        NSString *std = path.stringByStandardizingPath;
+        if ([pathsWithWindows containsObject:std]) {
+            continue;
+        }
+        pid_t pid = 0;
+        for (NSNumber *pidNum in snap.pidToPath) {
+            NSString *p = snap.pidToPath[pidNum];
+            if ([p.stringByStandardizingPath isEqualToString:std]) {
+                pid = (pid_t)pidNum.intValue;
+                break;
+            }
+        }
+        NSString *name = [self displayNameForPath:path] ?: path.lastPathComponent;
+        MLTaskbarItem *chip =
+            [self itemWithPath:path
+                           pid:pid
+                      windowID:0
+                         title:name
+                          kind:MLTaskbarItemRunningNoWindow
+                        pinned:NO
+                     minimized:NO
+                        active:NO
+                     seenOrder:0];
+        chip.bundleID = [self bundleIDForItemPath:path fallback:nil];
+        [items addObject:chip];
+    }
+
+    [self applyAIBusyStateOntoItemArray:items];
+    return [self deepCopyItems:items];
+}
+
 - (NSInteger)windowChipCountOnBar:(MLTaskbarScreenBar *)bar {
     return [self windowChipCountInItems:bar.barView.items];
 }

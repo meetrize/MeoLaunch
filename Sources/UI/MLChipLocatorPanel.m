@@ -11,7 +11,7 @@
 static const CGFloat kMLLocatorPanelWidth = 420.0;
 static const CGFloat kMLLocatorRowHeight = 34.0;
 static const CGFloat kMLLocatorHeaderHeight = 20.0;
-static const CGFloat kMLLocatorFooterHeight = 30.0;
+static const CGFloat kMLLocatorFooterHeight = 32.0;
 static const CGFloat kMLLocatorSearchHeight = 30.0;
 static const CGFloat kMLLocatorCloseSize = 18.0;
 static const CGFloat kMLLocatorCorner = 12.0;
@@ -114,6 +114,159 @@ static const CGFloat kMLLocatorIntercell = 1.0;
 }
 @end
 
+/**
+ * Full-width「显示全部」hit target.
+ * No child button (avoids enter/exit flicker between parent and title control).
+ */
+@interface MLLocatorShowAllRowView : NSView
+@property (nonatomic, strong) NSTextField *label;
+@property (nonatomic, weak) id clickTarget;
+@property (nonatomic, assign) SEL clickAction;
+@property (nonatomic, assign) BOOL hovered;
+@property (nonatomic, assign) BOOL pressed;
+- (void)setTitle:(NSString *)title;
+- (void)applyChrome;
+@end
+
+@implementation MLLocatorShowAllRowView
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (!self) {
+        return nil;
+    }
+    self.wantsLayer = YES;
+    self.layer.cornerRadius = 6.0;
+    self.layer.masksToBounds = YES;
+    self.layer.backgroundColor = [[NSColor clearColor] CGColor];
+
+    _label = [[NSTextField alloc] initWithFrame:self.bounds];
+    _label.editable = NO;
+    _label.selectable = NO;
+    _label.bordered = NO;
+    _label.drawsBackground = NO;
+    _label.alignment = NSTextAlignmentCenter;
+    _label.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
+    _label.textColor = [NSColor systemBlueColor];
+    /* Frame is centered in -layout; don't stretch to full row height. */
+    _label.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin | NSViewMaxYMargin;
+    [self addSubview:_label];
+    return self;
+}
+
+- (void)setTitle:(NSString *)title {
+    self.label.stringValue = title ?: @"";
+}
+
+/** Claim the whole row so the label never becomes the tracking/hit target. */
+- (NSView *)hitTest:(NSPoint)point {
+    NSPoint local = [self convertPoint:point fromView:self.superview];
+    if (!NSPointInRect(local, self.bounds) || self.hidden || self.alphaValue < 0.01) {
+        return nil;
+    }
+    return self;
+}
+
+- (void)setHovered:(BOOL)hovered {
+    if (_hovered == hovered) {
+        return;
+    }
+    _hovered = hovered;
+    [self applyChrome];
+}
+
+- (void)setPressed:(BOOL)pressed {
+    if (_pressed == pressed) {
+        return;
+    }
+    _pressed = pressed;
+    [self applyChrome];
+}
+
+- (BOOL)isDarkAppearance {
+    if (@available(macOS 10.14, *)) {
+        NSAppearanceName name =
+            [self.effectiveAppearance bestMatchFromAppearancesWithNames:@[
+                NSAppearanceNameAqua, NSAppearanceNameDarkAqua
+            ]];
+        return [name isEqualToString:NSAppearanceNameDarkAqua];
+    }
+    return NO;
+}
+
+- (void)applyChrome {
+    BOOL dark = [self isDarkAppearance];
+    CGColorRef fill = [[NSColor clearColor] CGColor];
+    if (self.pressed) {
+        fill = dark ? [[NSColor colorWithWhite:1.0 alpha:0.14] CGColor]
+                    : [[NSColor colorWithWhite:0.0 alpha:0.09] CGColor];
+    } else if (self.hovered) {
+        fill = dark ? [[NSColor colorWithWhite:1.0 alpha:0.08] CGColor]
+                    : [[NSColor colorWithWhite:0.0 alpha:0.05] CGColor];
+    }
+    self.layer.backgroundColor = fill;
+}
+
+- (void)mouseEntered:(NSEvent *)event {
+    (void)event;
+    self.hovered = YES;
+}
+
+- (void)mouseExited:(NSEvent *)event {
+    (void)event;
+    self.pressed = NO;
+    self.hovered = NO;
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    (void)event;
+    self.pressed = YES;
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    BOOL inside = NSPointInRect(p, self.bounds);
+    self.pressed = NO;
+    self.hovered = inside;
+    if (inside && self.clickTarget && self.clickAction) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+        [self.clickTarget performSelector:self.clickAction withObject:self];
+#pragma clang diagnostic pop
+    }
+}
+
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    /* Keep a single stable area; recreating every pass can synthesize exit/enter flicker. */
+    if (self.trackingAreas.count == 1) {
+        NSTrackingArea *existing = self.trackingAreas.firstObject;
+        if (NSEqualRects(existing.rect, self.bounds)) {
+            return;
+        }
+    }
+    for (NSTrackingArea *area in [self.trackingAreas copy]) {
+        [self removeTrackingArea:area];
+    }
+    NSTrackingAreaOptions opts =
+        NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect;
+    [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:self.bounds
+                                                       options:opts
+                                                         owner:self
+                                                      userInfo:nil]];
+}
+
+- (void)layout {
+    [super layout];
+    /* NSTextField draws top-aligned in a tall frame — size to text and center. */
+    CGFloat textH = self.label.font
+                        ? ceil(self.label.font.boundingRectForFont.size.height) + 2.0
+                        : 14.0;
+    CGFloat h = MIN(textH, NSHeight(self.bounds));
+    CGFloat y = floor((NSHeight(self.bounds) - h) * 0.5);
+    self.label.frame = NSMakeRect(0, y, NSWidth(self.bounds), h);
+}
+@end
+
 /** Small busy spinner overlaid on a locator row icon. */
 @interface MLLocatorBusyBadgeView : NSView
 @property (nonatomic, assign) CGFloat phase;
@@ -175,6 +328,7 @@ static const CGFloat kMLLocatorIntercell = 1.0;
 @property (nonatomic, strong) NSTextField *hintLabel;
 @property (nonatomic, assign, readwrite) BOOL showingAll;
 @property (nonatomic, assign) CGFloat busyAnimationPhase;
+@property (nonatomic, assign) NSTimeInterval lastShowAllClickAt;
 - (void)handleHoverAtTableRow:(NSInteger)tableRow;
 - (void)updateScrollerVisibility;
 - (BOOL)isDarkAppearance;
@@ -767,26 +921,25 @@ static const CGFloat kMLLocatorIntercell = 1.0;
         return lab;
     }
     if (r.isShowAllFooter) {
-        NSButton *btn = [tableView makeViewWithIdentifier:@"all" owner:self];
-        if (!btn) {
-            btn = [[NSButton alloc] initWithFrame:NSZeroRect];
-            btn.identifier = @"all";
-            btn.bezelStyle = NSBezelStyleInline;
-            btn.bordered = NO;
-            btn.target = self;
-            btn.action = @selector(showAllClicked:);
-            btn.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
-            btn.contentTintColor = [NSColor systemBlueColor];
+        MLLocatorShowAllRowView *rowView = [tableView makeViewWithIdentifier:@"all" owner:self];
+        if (!rowView) {
+            rowView = [[MLLocatorShowAllRowView alloc]
+                initWithFrame:NSMakeRect(0, 0, NSWidth(tableView.bounds), kMLLocatorFooterHeight)];
+            rowView.identifier = @"all";
+            rowView.clickTarget = self;
+            rowView.clickAction = @selector(showAllClicked:);
         }
+        NSString *title = nil;
         if (self.showingAll) {
-            btn.title = [MLStrings t:@"locator.show_less"];
+            title = [MLStrings t:@"locator.show_less"];
         } else if (r.remainingHiddenCount > 0) {
-            btn.title = [NSString stringWithFormat:[MLStrings t:@"locator.show_all_fmt"],
-                                                   (unsigned long)r.remainingHiddenCount];
+            title = [NSString stringWithFormat:[MLStrings t:@"locator.show_all_fmt"],
+                                               (unsigned long)r.remainingHiddenCount];
         } else {
-            btn.title = [MLStrings t:@"locator.show_all"];
+            title = [MLStrings t:@"locator.show_all"];
         }
-        return btn;
+        [rowView setTitle:title];
+        return rowView;
     }
     if (r.isEmptyPlaceholder) {
         NSTextField *lab = [tableView makeViewWithIdentifier:@"empty" owner:self];
@@ -945,6 +1098,12 @@ static const CGFloat kMLLocatorIntercell = 1.0;
 
 - (void)showAllClicked:(id)sender {
     (void)sender;
+    /* Row view + table action can both fire; ignore the duplicate within a tick. */
+    NSTimeInterval now = NSDate.date.timeIntervalSinceReferenceDate;
+    if (now - self.lastShowAllClickAt < 0.15) {
+        return;
+    }
+    self.lastShowAllClickAt = now;
     [self.locatorDelegate chipLocatorPanelDidClickShowAll:self];
 }
 

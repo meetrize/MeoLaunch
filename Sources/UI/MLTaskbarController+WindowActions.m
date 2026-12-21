@@ -1619,6 +1619,10 @@
 
 - (void)taskbarView:(MLTaskbarView *)view didSelectUnhidePath:(NSString *)path {
     (void)view;
+    [self unhideTaskChipPath:path];
+}
+
+- (void)unhideTaskChipPath:(NSString *)path {
     if (path.length == 0 || !self.hideStore) {
         return;
     }

@@ -59,6 +59,11 @@ NS_ASSUME_NONNULL_BEGIN
                                       spacing:(CGFloat)spacing
                                      minWidth:(CGFloat)minW;
 - (NSDictionary<NSNumber *, NSArray<MLTaskbarItem *> *> *)chipLocatorItemsByScreenID;
+/**
+ * Running apps/windows whose path is in the hide store (not shown on the taskbar).
+ * Used by Chip Locator’s「已隐藏」section. Empty when nothing hidden or not running.
+ */
+- (NSArray<MLTaskbarItem *> *)chipLocatorHiddenRunningItems;
 
 @end
 
@@ -171,6 +176,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)raiseOnlyItem:(MLTaskbarItem *)item;
 /** Locator live preview while panel stays key — no app activate / no focus steal. */
 - (void)previewRaiseItem:(MLTaskbarItem *)item;
+/** Restore a path previously removed via「隐藏任务芯片」. */
+- (void)unhideTaskChipPath:(NSString *)path;
+/** Restore a path previously removed via「隐藏任务芯片」. */
+- (void)unhideTaskChipPath:(NSString *)path;
 - (BOOL)readFullscreenForAXWindow:(AXUIElementRef)win;
 - (BOOL)canReadFullscreenForAXWindow:(AXUIElementRef)win;
 - (void)closeWindowForItem:(MLTaskbarItem *)item;

@@ -8,6 +8,7 @@
 #import "MLStrings.h"
 #import "MLTaskbarController.h"
 #import "MLTaskbarController+Categories.h"
+#import "MLTaskbarHideStore.h"
 #import "MLTaskbarView.h"
 #import "MLWindowActivationMRU.h"
 #import "MLZedActivityMonitor.h"
@@ -16,11 +17,16 @@ enum {
     MLChipLocatorDefaultVisibleRows = 10,
 };
 
+enum {
+    MLChipLocatorHiddenSectionOrder = 10000,
+};
+
 @interface MLChipLocatorCandidate : NSObject
 @property (nonatomic, strong) MLTaskbarItem *item;
 @property (nonatomic, strong) NSNumber *screenID;
 @property (nonatomic, copy) NSString *screenName;
-@property (nonatomic, assign) NSInteger sectionOrder; /* 0 = focus screen */
+@property (nonatomic, assign) NSInteger sectionOrder; /* 0 = focus screen; Hidden = 10000 */
+@property (nonatomic, assign) BOOL isHiddenChip;     /* HideChip path — shown under「已隐藏」 */
 @property (nonatomic, assign) NSInteger frozenIndex;  /* stable order while panel open */
 @property (nonatomic, assign) CGFloat matchScore;
 @property (nonatomic, copy) NSString *appName;
@@ -35,6 +41,8 @@ enum {
 @property (nonatomic, strong) NSNumber *focusScreenID;
 @property (nonatomic, copy) NSArray<MLChipLocatorCandidate *> *allCandidates;
 @property (nonatomic, copy) NSArray<MLChipLocatorCandidate *> *filteredCandidates;
+/** Count of non-hidden candidates at the front of filteredCandidates. */
+@property (nonatomic, assign) NSUInteger filteredNormalCount;
 @property (nonatomic, assign) NSInteger highlightIndex;
 @property (nonatomic, assign) BOOL showingAll;
 @property (nonatomic, strong) id resignObserver;
@@ -322,6 +330,28 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
         [all addObjectsFromArray:sectionCands];
         section++;
     }
+
+    /* Hidden-from-taskbar but still running — always last section. */
+    NSArray<MLTaskbarItem *> *hiddenItems = [self.taskbar chipLocatorHiddenRunningItems];
+    if (hiddenItems.count > 0) {
+        NSMutableArray<MLChipLocatorCandidate *> *hiddenCands = [NSMutableArray array];
+        for (MLTaskbarItem *it in hiddenItems) {
+            MLChipLocatorCandidate *c = [[MLChipLocatorCandidate alloc] init];
+            c.item = it;
+            c.screenID = nil;
+            c.screenName = @"";
+            c.sectionOrder = MLChipLocatorHiddenSectionOrder;
+            c.isHiddenChip = YES;
+            c.appName = [self.taskbar displayNameForPath:it.path] ?: @"";
+            [hiddenCands addObject:c];
+        }
+        [hiddenCands sortUsingComparator:^NSComparisonResult(MLChipLocatorCandidate *a,
+                                                             MLChipLocatorCandidate *b) {
+            return [self compareCandidate:a to:b query:@""];
+        }];
+        [all addObjectsFromArray:hiddenCands];
+    }
+
     self.allCandidates = all;
 }
 
@@ -397,17 +427,34 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
             }
         }
     }
+    for (MLTaskbarItem *it in [self.taskbar chipLocatorHiddenRunningItems]) {
+        NSString *key = nil;
+        if (it.windowID != 0) {
+            key = [NSString stringWithFormat:@"w:%u", (unsigned)it.windowID];
+        } else if (it.path.length > 0) {
+            key = [NSString stringWithFormat:@"h:%ld:%@", (long)it.kind, it.path];
+        }
+        if (key) {
+            live[key] = it;
+        }
+    }
     NSMutableArray<MLChipLocatorCandidate *> *kept = [NSMutableArray array];
     for (MLChipLocatorCandidate *c in self.allCandidates) {
         NSString *key = nil;
-        if (c.item.windowID != 0) {
+        if (c.isHiddenChip) {
+            if (c.item.windowID != 0) {
+                key = [NSString stringWithFormat:@"w:%u", (unsigned)c.item.windowID];
+            } else if (c.item.path.length > 0) {
+                key = [NSString stringWithFormat:@"h:%ld:%@", (long)c.item.kind, c.item.path];
+            }
+        } else if (c.item.windowID != 0) {
             key = [NSString stringWithFormat:@"w:%u", (unsigned)c.item.windowID];
         } else if (c.item.path.length > 0) {
             key = [NSString stringWithFormat:@"p:%ld:%@", (long)c.item.kind, c.item.path];
         }
         MLTaskbarItem *fresh = key ? live[key] : nil;
         if (!fresh) {
-            continue; /* window closed — drop, keep relative order of survivors */
+            continue; /* window closed / unhidden — drop, keep relative order of survivors */
         }
         c.item = fresh;
         c.appName = [self.taskbar displayNameForPath:fresh.path] ?: c.appName;
@@ -418,11 +465,15 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
 
 - (void)applyFilterRaisingFirst:(BOOL)raiseFirst {
     NSString *query = self.panel.query ?: @"";
-    NSMutableArray<MLChipLocatorCandidate *> *filtered = [NSMutableArray array];
+    NSMutableArray<MLChipLocatorCandidate *> *normal = [NSMutableArray array];
+    NSMutableArray<MLChipLocatorCandidate *> *hidden = [NSMutableArray array];
 
-    /* Keep section grouping (decision A). */
+    /* Keep section grouping (decision A); hidden section always last. */
     NSInteger maxSection = -1;
     for (MLChipLocatorCandidate *c in self.allCandidates) {
+        if (c.isHiddenChip) {
+            continue;
+        }
         if (c.sectionOrder > maxSection) {
             maxSection = c.sectionOrder;
         }
@@ -430,7 +481,7 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
     for (NSInteger sec = 0; sec <= maxSection; sec++) {
         NSMutableArray<MLChipLocatorCandidate *> *bucket = [NSMutableArray array];
         for (MLChipLocatorCandidate *c in self.allCandidates) {
-            if (c.sectionOrder != sec) {
+            if (c.isHiddenChip || c.sectionOrder != sec) {
                 continue;
             }
             CGFloat score = MLChipLocatorBestScore(c, query);
@@ -444,8 +495,29 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
                                                         MLChipLocatorCandidate *b) {
             return [self compareCandidate:a to:b query:query];
         }];
-        [filtered addObjectsFromArray:bucket];
+        [normal addObjectsFromArray:bucket];
     }
+
+    for (MLChipLocatorCandidate *c in self.allCandidates) {
+        if (!c.isHiddenChip) {
+            continue;
+        }
+        CGFloat score = MLChipLocatorBestScore(c, query);
+        if (query.length > 0 && score <= 0) {
+            continue;
+        }
+        c.matchScore = score;
+        [hidden addObject:c];
+    }
+    [hidden sortUsingComparator:^NSComparisonResult(MLChipLocatorCandidate *a,
+                                                    MLChipLocatorCandidate *b) {
+        return [self compareCandidate:a to:b query:query];
+    }];
+
+    NSMutableArray<MLChipLocatorCandidate *> *filtered = [NSMutableArray array];
+    [filtered addObjectsFromArray:normal];
+    [filtered addObjectsFromArray:hidden];
+    self.filteredNormalCount = normal.count;
     self.filteredCandidates = filtered;
     if (self.highlightIndex >= (NSInteger)filtered.count) {
         self.highlightIndex = filtered.count > 0 ? 0 : -1;
@@ -461,6 +533,13 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
 
 - (NSString *)subtitleForCandidate:(MLChipLocatorCandidate *)c {
     MLTaskbarItem *it = c.item;
+    if (c.isHiddenChip) {
+        NSString *hiddenTag = [MLStrings t:@"locator.subtitle_hidden"];
+        if (it.kind == MLTaskbarItemRunningWindow && c.appName.length > 0) {
+            return [NSString stringWithFormat:@"%@ · %@", c.appName, hiddenTag];
+        }
+        return hiddenTag;
+    }
     if (it.kind == MLTaskbarItemRunningWindow) {
         return c.appName.length > 0 ? c.appName : @"";
     }
@@ -471,6 +550,24 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
         return [MLStrings t:@"locator.subtitle_pinned"];
     }
     return c.appName ?: @"";
+}
+
+/** Candidate indices currently shown in the panel (for ↑↓). */
+- (NSArray<NSNumber *> *)visibleCandidateIndices {
+    NSUInteger normalCount = self.filteredNormalCount;
+    NSUInteger total = self.filteredCandidates.count;
+    NSUInteger hiddenCount = (total > normalCount) ? (total - normalCount) : 0;
+    NSUInteger visibleNormal =
+        self.showingAll ? normalCount
+                        : MIN(normalCount, (NSUInteger)MLChipLocatorDefaultVisibleRows);
+    NSMutableArray<NSNumber *> *idxs = [NSMutableArray array];
+    for (NSUInteger i = 0; i < visibleNormal; i++) {
+        [idxs addObject:@(i)];
+    }
+    for (NSUInteger i = 0; i < hiddenCount; i++) {
+        [idxs addObject:@(normalCount + i)];
+    }
+    return idxs;
 }
 
 - (void)syncBusyAnimationTimer {
@@ -508,6 +605,11 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
 - (void)rebuildPanelRows {
     NSArray<MLChipLocatorCandidate *> *filtered = self.filteredCandidates ?: @[];
     NSMutableArray<MLChipLocatorRow *> *rows = [NSMutableArray array];
+    NSUInteger normalCount = self.filteredNormalCount;
+    if (normalCount > filtered.count) {
+        normalCount = filtered.count;
+    }
+    NSUInteger hiddenCount = filtered.count - normalCount;
 
     if (filtered.count == 0) {
         MLChipLocatorRow *empty = [[MLChipLocatorRow alloc] init];
@@ -524,28 +626,30 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
         return;
     }
 
-    NSUInteger limit = self.showingAll ? filtered.count
-                                       : MIN(filtered.count, (NSUInteger)MLChipLocatorDefaultVisibleRows);
+    /* 「显示全部」只裁正常列表；已隐藏区始终全部挂在下方. */
+    NSUInteger visibleNormal =
+        self.showingAll ? normalCount
+                        : MIN(normalCount, (NSUInteger)MLChipLocatorDefaultVisibleRows);
     NSInteger lastSection = -1;
-    NSInteger visibleCand = 0;
-    NSUInteger emitted = 0;
     BOOL multiScreen = NO;
-    NSNumber *firstSID = filtered.firstObject.screenID;
-    for (MLChipLocatorCandidate *c in filtered) {
-        if (firstSID && c.screenID && ![c.screenID isEqualToNumber:firstSID]) {
-            multiScreen = YES;
+    for (NSUInteger i = 0; i < normalCount; i++) {
+        MLChipLocatorCandidate *c = filtered[i];
+        if (c.screenID) {
+            for (NSUInteger j = i + 1; j < normalCount; j++) {
+                MLChipLocatorCandidate *o = filtered[j];
+                if (o.screenID && ![o.screenID isEqualToNumber:c.screenID]) {
+                    multiScreen = YES;
+                    break;
+                }
+            }
             break;
         }
-        if (!firstSID && c.screenID) {
-            firstSID = c.screenID;
-        }
     }
-    /* Also multi if more than one screen in NSScreen.screens and we have focus section label. */
     if (NSScreen.screens.count > 1) {
         multiScreen = YES;
     }
 
-    for (NSUInteger i = 0; i < filtered.count && emitted < limit; i++) {
+    for (NSUInteger i = 0; i < visibleNormal; i++) {
         MLChipLocatorCandidate *c = filtered[i];
         if (multiScreen && c.sectionOrder != lastSection) {
             MLChipLocatorRow *hdr = [[MLChipLocatorRow alloc] init];
@@ -565,28 +669,51 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
         row.iconPath = c.item.path;
         row.busy = c.item.busy;
         [rows addObject:row];
-        emitted++;
-        if ((NSInteger)i == self.highlightIndex) {
-            visibleCand = (NSInteger)i;
-        }
     }
 
-    if (!self.showingAll && filtered.count > (NSUInteger)MLChipLocatorDefaultVisibleRows) {
+    if (!self.showingAll && normalCount > (NSUInteger)MLChipLocatorDefaultVisibleRows) {
         MLChipLocatorRow *footer = [[MLChipLocatorRow alloc] init];
         footer.isShowAllFooter = YES;
         footer.candidateIndex = -1;
         footer.remainingHiddenCount =
-            filtered.count - (NSUInteger)MLChipLocatorDefaultVisibleRows;
+            normalCount - (NSUInteger)MLChipLocatorDefaultVisibleRows;
         [rows addObject:footer];
-    } else if (self.showingAll && filtered.count > (NSUInteger)MLChipLocatorDefaultVisibleRows) {
+    } else if (self.showingAll && normalCount > (NSUInteger)MLChipLocatorDefaultVisibleRows) {
         MLChipLocatorRow *footer = [[MLChipLocatorRow alloc] init];
         footer.isShowAllFooter = YES;
         footer.candidateIndex = -1;
         [rows addObject:footer];
     }
 
-    if (self.highlightIndex >= (NSInteger)limit) {
-        self.highlightIndex = limit > 0 ? (NSInteger)limit - 1 : -1;
+    if (hiddenCount > 0) {
+        MLChipLocatorRow *hdr = [[MLChipLocatorRow alloc] init];
+        hdr.isSectionHeader = YES;
+        hdr.candidateIndex = -1;
+        hdr.headerTitle = [MLStrings t:@"locator.section_hidden"];
+        [rows addObject:hdr];
+        for (NSUInteger i = 0; i < hiddenCount; i++) {
+            NSUInteger idx = normalCount + i;
+            MLChipLocatorCandidate *c = filtered[idx];
+            MLChipLocatorRow *row = [[MLChipLocatorRow alloc] init];
+            row.candidateIndex = (NSInteger)idx;
+            row.title = c.item.title.length > 0 ? c.item.title : c.appName;
+            row.subtitle = [self subtitleForCandidate:c];
+            row.iconPath = c.item.path;
+            row.busy = c.item.busy;
+            [rows addObject:row];
+        }
+    }
+
+    NSArray<NSNumber *> *vis = [self visibleCandidateIndices];
+    BOOL highlightVisible = NO;
+    for (NSNumber *n in vis) {
+        if (n.integerValue == self.highlightIndex) {
+            highlightVisible = YES;
+            break;
+        }
+    }
+    if (!highlightVisible) {
+        self.highlightIndex = vis.count > 0 ? vis.firstObject.integerValue : -1;
     }
     self.panel.highlightedCandidateIndex = self.highlightIndex;
     self.panel.showingAll = self.showingAll;
@@ -594,7 +721,6 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
     [self.panel updateEmptyMessage:nil];
     [self.panel reloadListKeepingHighlight:YES];
     [self syncBusyAnimationTimer];
-    (void)visibleCand;
 }
 
 #pragma mark - Raise
@@ -632,8 +758,15 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
     MLChipLocatorCandidate *c = self.filteredCandidates[(NSUInteger)self.highlightIndex];
     /* Final confirm may activate the app; close panel first so resign doesn't fight us. */
     self.suppressResignClose = YES;
+    BOOL wasHidden = c.isHiddenChip;
+    NSString *unhidePath = wasHidden ? [c.item.path copy] : nil;
+    MLTaskbarItem *item = c.item;
     [self hide];
-    [self.taskbar raiseOnlyItem:c.item];
+    if (unhidePath.length > 0) {
+        /* Selecting a hidden chip restores it to the taskbar (same as「显示隐藏芯片」). */
+        [self.taskbar unhideTaskChipPath:unhidePath];
+    }
+    [self.taskbar raiseOnlyItem:item];
 }
 
 #pragma mark - Panel delegate
@@ -646,21 +779,28 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
 
 - (void)chipLocatorPanel:(MLChipLocatorPanel *)panel didMoveHighlightBy:(NSInteger)delta {
     (void)panel;
-    NSInteger count = (NSInteger)self.filteredCandidates.count;
-    if (count == 0) {
+    NSArray<NSNumber *> *vis = [self visibleCandidateIndices];
+    if (vis.count == 0) {
         return;
     }
-    NSUInteger limit = self.showingAll ? (NSUInteger)count
-                                       : MIN((NSUInteger)count, (NSUInteger)MLChipLocatorDefaultVisibleRows);
-    if (limit == 0) {
-        return;
+    NSInteger pos = NSNotFound;
+    for (NSInteger i = 0; i < (NSInteger)vis.count; i++) {
+        if (vis[(NSUInteger)i].integerValue == self.highlightIndex) {
+            pos = i;
+            break;
+        }
     }
-    NSInteger next = self.highlightIndex + delta;
-    if (next < 0) {
-        next = (NSInteger)limit - 1;
-    } else if (next >= (NSInteger)limit) {
-        next = 0;
+    if (pos == NSNotFound) {
+        pos = 0;
+    } else {
+        pos += delta;
+        if (pos < 0) {
+            pos = (NSInteger)vis.count - 1;
+        } else if (pos >= (NSInteger)vis.count) {
+            pos = 0;
+        }
     }
+    NSInteger next = vis[(NSUInteger)pos].integerValue;
     self.highlightIndex = next;
     self.panel.highlightedCandidateIndex = next;
     [self.panel reloadListKeepingHighlight:YES];
@@ -721,6 +861,10 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
                                                  name:MLRunningAppsDidChangeNotification
                                                object:self.taskbar.monitor];
     [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(runningAppsDidChange:)
+                                                 name:MLTaskbarHideDidChangeNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(aiActivityDidChange:)
                                                  name:MLCursorActivityDidChangeNotification
                                                object:nil];
@@ -768,6 +912,9 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
 - (void)uninstallObservers {
     [[NSNotificationCenter defaultCenter] removeObserver:self
                                                     name:MLRunningAppsDidChangeNotification
+                                                  object:nil];
+    [[NSNotificationCenter defaultCenter] removeObserver:self
+                                                    name:MLTaskbarHideDidChangeNotification
                                                   object:nil];
     [[NSNotificationCenter defaultCenter] removeObserver:self
                                                     name:MLCursorActivityDidChangeNotification
