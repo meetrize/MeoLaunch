@@ -46,6 +46,11 @@
     "key_code": 49,
     "modifiers": ["control", "command"]
   },
+  "hotkey_cycle_windows": {
+    "enabled": true,
+    "key_code": 22,
+    "modifiers": ["command", "shift", "option"]
+  },
   "search": {
     "autofocus": true,
     "pinyin": false
@@ -104,6 +109,7 @@
 | `hotkey.key_code` | int | Carbon/虚拟键码；49 ≈ Space |
 | `hotkey.modifiers` | string[] | `command` `option` `control` `shift` |
 | `hotkey_chip_locator.*` | — | 快速定位芯片快捷键（默认 ⌃⌘Space）；字段同 `hotkey` |
+| `hotkey_cycle_windows.*` | — | 本屏循环切换已打开窗口（默认 ⌘⇧⌥6）；字段同 `hotkey`；不含钉住未开 / 隐藏芯片 |
 | `paging.wheel_threshold` | number | 滚轮累积阈值 |
 | `scan.roots` | string[] | `~` 展开为 home |
 | `ui.lsuielement` | bool | 不进 Dock（改后需重启生效） |

@@ -561,6 +561,14 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *sTable;
             @"en" : @"Locate shortcut",
             @"zh" : @"定位快捷键",
         },
+        @"prefs.cycle_windows_hotkey_enabled" : @{
+            @"en" : @"Cycle open windows on this screen",
+            @"zh" : @"循环切换本屏已打开窗口",
+        },
+        @"prefs.cycle_windows_hotkey_shortcut" : @{
+            @"en" : @"Cycle shortcut",
+            @"zh" : @"切换快捷键",
+        },
         @"locator.close" : @{
             @"en" : @"Close",
             @"zh" : @"关闭",

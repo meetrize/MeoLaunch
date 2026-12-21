@@ -110,4 +110,15 @@
                                    shift:config.chipLocatorHotkeyShift];
 }
 
++ (NSString *)cycleWindowsDisplayStringFromConfig:(MLConfigStore *)config {
+    if (!config.cycleWindowsHotkeyEnabled) {
+        return @"—";
+    }
+    return [self displayStringForKeyCode:config.cycleWindowsHotkeyKeyCode
+                                 command:config.cycleWindowsHotkeyCommand
+                                  option:config.cycleWindowsHotkeyOption
+                                 control:config.cycleWindowsHotkeyControl
+                                   shift:config.cycleWindowsHotkeyShift];
+}
+
 @end

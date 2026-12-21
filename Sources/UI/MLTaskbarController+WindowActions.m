@@ -4,6 +4,7 @@
 #import "MLAppLauncher.h"
 #import "MLAXWindowHelper.h"
 #import "MLCGSAlpha.h"
+#import "MLConfigStore.h"
 #import "MLDebugLog.h"
 #import "MLRunningAppsMonitor.h"
 #import "MLScreenGeometry.h"
@@ -734,6 +735,83 @@
                        [weakSelf raiseAndFocusWindowForItem:item makeAppFrontmost:YES];
                        [weakSelf activateApplicationForItem:item];
                    });
+}
+
+/**
+ * Hotkey cycle: only RunningWindow chips currently on the bar under the mouse.
+ * Excludes PinnedOnly / RunningNoWindow (locked-but-not-open) and hidden paths
+ * (already absent from the bar). Wraps after the last chip.
+ */
+- (void)cycleRunningWindowsOnScreenUnderMouse {
+    if (!self.enabled || !self.started) {
+        return;
+    }
+    NSScreen *screen = [MLConfigStore screenUnderMouse];
+    if (!screen) {
+        return;
+    }
+    NSNumber *wantID = [[self class] screenIDForScreen:screen];
+    MLTaskbarScreenBar *bar = nil;
+    for (MLTaskbarScreenBar *candidate in self.bars) {
+        if ([candidate.screenID isEqualToNumber:wantID]) {
+            bar = candidate;
+            break;
+        }
+    }
+    if (!bar) {
+        return;
+    }
+
+    NSArray<MLTaskbarItem *> *src = bar.unfittedItems;
+    if (src.count == 0) {
+        src = bar.barView.items;
+    }
+    NSMutableArray<MLTaskbarItem *> *windows = [NSMutableArray arrayWithCapacity:src.count];
+    for (MLTaskbarItem *it in src) {
+        if (it.kind != MLTaskbarItemRunningWindow || it.windowID == 0) {
+            continue;
+        }
+        [windows addObject:it];
+    }
+    NSUInteger count = windows.count;
+    if (count == 0) {
+        return;
+    }
+
+    CGWindowID front = [self frontmostTrackedWindowID];
+    NSInteger currentIdx = -1;
+    for (NSUInteger i = 0; i < count; i++) {
+        if (windows[i].windowID == front) {
+            currentIdx = (NSInteger)i;
+            break;
+        }
+    }
+    if (currentIdx < 0 && self.cycleWindowsLastWID != 0) {
+        for (NSUInteger i = 0; i < count; i++) {
+            if (windows[i].windowID == self.cycleWindowsLastWID) {
+                currentIdx = (NSInteger)i;
+                break;
+            }
+        }
+    }
+
+    NSInteger nextIdx = (currentIdx < 0) ? 0 : ((currentIdx + 1) % (NSInteger)count);
+    MLTaskbarItem *next = windows[(NSUInteger)nextIdx];
+    self.cycleWindowsLastWID = next.windowID;
+
+    /* Fast path: one raise + activate. Soft-restore only when needed. */
+    if ([self isItemSoftHiddenOrMinimized:next]) {
+        if (self.itemsFrozenForDesktopReveal || self.desktopPeekUserArmed) {
+            [self unfreezeDesktopRevealAndRefresh];
+        }
+        [self activateApplicationForItem:next];
+        [self raiseAndFocusWindowForItem:next makeAppFrontmost:YES];
+        [self touchActivationMRUForItem:next];
+        return;
+    }
+    [self raiseAndFocusWindowForItem:next makeAppFrontmost:YES];
+    [self activateApplicationForItem:next];
+    [self touchActivationMRUForItem:next];
 }
 
 /**

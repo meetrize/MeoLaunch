@@ -783,6 +783,10 @@
         [self.chipLocator toggle];
         return;
     }
+    if (action == MLHotKeyActionCycleWindows) {
+        [self.taskbar cycleRunningWindowsOnScreenUnderMouse];
+        return;
+    }
     NSLog(@"[MeoLaunch] hotkey toggle (%@)", [MLHotKeyDisplay displayStringFromConfig:self.config]);
     /* Carbon handler already bounced to main. Same show path as hot corner. */
     if ([self.chipLocator isVisible]) {

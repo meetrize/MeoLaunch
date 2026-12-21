@@ -48,6 +48,14 @@ FOUNDATION_EXPORT NSNotificationName const MLConfigStoreScanRootsDidChangeNotifi
 @property (nonatomic, assign, readonly) BOOL chipLocatorHotkeyControl;
 @property (nonatomic, assign, readonly) BOOL chipLocatorHotkeyShift;
 
+/** Cycle open windows on the screen under the mouse; default ⌘⇧⌥6. */
+@property (nonatomic, assign, readonly) BOOL cycleWindowsHotkeyEnabled;
+@property (nonatomic, assign, readonly) NSInteger cycleWindowsHotkeyKeyCode;
+@property (nonatomic, assign, readonly) BOOL cycleWindowsHotkeyOption;
+@property (nonatomic, assign, readonly) BOOL cycleWindowsHotkeyCommand;
+@property (nonatomic, assign, readonly) BOOL cycleWindowsHotkeyControl;
+@property (nonatomic, assign, readonly) BOOL cycleWindowsHotkeyShift;
+
 @property (nonatomic, assign, readonly) CGFloat wheelThreshold;
 @property (nonatomic, assign, readonly) NSInteger fadeMs;
 @property (nonatomic, assign, readonly) CGFloat overlayOpacity; /* 0…1 scrim alpha, default 0.55 */
@@ -118,6 +126,12 @@ FOUNDATION_EXPORT NSNotificationName const MLConfigStoreScanRootsDidChangeNotifi
                                command:(BOOL)command
                                control:(BOOL)control
                                  shift:(BOOL)shift;
+- (void)updateCycleWindowsHotkeyEnabled:(BOOL)enabled
+                                keyCode:(NSInteger)keyCode
+                                 option:(BOOL)option
+                                command:(BOOL)command
+                                control:(BOOL)control
+                                  shift:(BOOL)shift;
 - (void)updateLanguage:(MLLanguage)language;
 
 /** Resolve preferred overlay screen; falls back to main / first if fixed ID missing. */

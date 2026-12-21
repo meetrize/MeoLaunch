@@ -28,6 +28,13 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
 @property (nonatomic, assign, readwrite) BOOL chipLocatorHotkeyCommand;
 @property (nonatomic, assign, readwrite) BOOL chipLocatorHotkeyControl;
 @property (nonatomic, assign, readwrite) BOOL chipLocatorHotkeyShift;
+
+@property (nonatomic, assign, readwrite) BOOL cycleWindowsHotkeyEnabled;
+@property (nonatomic, assign, readwrite) NSInteger cycleWindowsHotkeyKeyCode;
+@property (nonatomic, assign, readwrite) BOOL cycleWindowsHotkeyOption;
+@property (nonatomic, assign, readwrite) BOOL cycleWindowsHotkeyCommand;
+@property (nonatomic, assign, readwrite) BOOL cycleWindowsHotkeyControl;
+@property (nonatomic, assign, readwrite) BOOL cycleWindowsHotkeyShift;
 @property (nonatomic, assign, readwrite) CGFloat wheelThreshold;
 @property (nonatomic, assign, readwrite) NSInteger fadeMs;
 @property (nonatomic, assign, readwrite) CGFloat overlayOpacity;
@@ -223,6 +230,13 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
     self.chipLocatorHotkeyControl = YES;
     self.chipLocatorHotkeyShift = NO;
 
+    self.cycleWindowsHotkeyEnabled = YES;
+    self.cycleWindowsHotkeyKeyCode = kVK_ANSI_6;
+    self.cycleWindowsHotkeyOption = YES;
+    self.cycleWindowsHotkeyCommand = YES;
+    self.cycleWindowsHotkeyControl = NO;
+    self.cycleWindowsHotkeyShift = YES;
+
     self.wheelThreshold = 0.15;
     self.fadeMs = 100;
     self.overlayOpacity = 0.55;
@@ -348,6 +362,19 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
             self.chipLocatorHotkeyCommand = [modsLoc containsObject:@"command"];
             self.chipLocatorHotkeyControl = [modsLoc containsObject:@"control"];
             self.chipLocatorHotkeyShift = [modsLoc containsObject:@"shift"];
+        }
+    }
+
+    NSDictionary *hkCycle = root[@"hotkey_cycle_windows"];
+    if ([hkCycle isKindOfClass:[NSDictionary class]]) {
+        if (hkCycle[@"enabled"]) self.cycleWindowsHotkeyEnabled = [hkCycle[@"enabled"] boolValue];
+        if (hkCycle[@"key_code"]) self.cycleWindowsHotkeyKeyCode = [hkCycle[@"key_code"] integerValue];
+        NSArray *modsCycle = hkCycle[@"modifiers"];
+        if ([modsCycle isKindOfClass:[NSArray class]]) {
+            self.cycleWindowsHotkeyOption = [modsCycle containsObject:@"option"];
+            self.cycleWindowsHotkeyCommand = [modsCycle containsObject:@"command"];
+            self.cycleWindowsHotkeyControl = [modsCycle containsObject:@"control"];
+            self.cycleWindowsHotkeyShift = [modsCycle containsObject:@"shift"];
         }
     }
 
@@ -484,6 +511,12 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
     if (self.chipLocatorHotkeyControl) [modsLoc addObject:@"control"];
     if (self.chipLocatorHotkeyShift) [modsLoc addObject:@"shift"];
 
+    NSMutableArray *modsCycle = [NSMutableArray array];
+    if (self.cycleWindowsHotkeyCommand) [modsCycle addObject:@"command"];
+    if (self.cycleWindowsHotkeyOption) [modsCycle addObject:@"option"];
+    if (self.cycleWindowsHotkeyControl) [modsCycle addObject:@"control"];
+    if (self.cycleWindowsHotkeyShift) [modsCycle addObject:@"shift"];
+
     MLGridConfig g = self.gridConfig;
     NSArray *roots = self.scanRoots.count ? self.scanRoots : [[self class] builtInScanRoots];
     return @{
@@ -512,6 +545,11 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
             @"enabled" : @(self.chipLocatorHotkeyEnabled),
             @"key_code" : @(self.chipLocatorHotkeyKeyCode),
             @"modifiers" : modsLoc,
+        },
+        @"hotkey_cycle_windows" : @{
+            @"enabled" : @(self.cycleWindowsHotkeyEnabled),
+            @"key_code" : @(self.cycleWindowsHotkeyKeyCode),
+            @"modifiers" : modsCycle,
         },
         @"search" : @{
             @"autofocus" : @YES,
@@ -866,6 +904,38 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
     self.chipLocatorHotkeyCommand = command;
     self.chipLocatorHotkeyControl = control;
     self.chipLocatorHotkeyShift = shift;
+    [self notifyChanged];
+    [self scheduleSave];
+}
+
+- (void)updateCycleWindowsHotkeyEnabled:(BOOL)enabled
+                                keyCode:(NSInteger)keyCode
+                                 option:(BOOL)option
+                                command:(BOOL)command
+                                control:(BOOL)control
+                                  shift:(BOOL)shift {
+    if (keyCode < 0) {
+        keyCode = kVK_ANSI_6;
+    }
+    if (!option && !command && !control && !shift) {
+        command = YES;
+        option = YES;
+        shift = YES;
+    }
+    if (self.cycleWindowsHotkeyEnabled == enabled &&
+        self.cycleWindowsHotkeyKeyCode == keyCode &&
+        self.cycleWindowsHotkeyOption == option &&
+        self.cycleWindowsHotkeyCommand == command &&
+        self.cycleWindowsHotkeyControl == control &&
+        self.cycleWindowsHotkeyShift == shift) {
+        return;
+    }
+    self.cycleWindowsHotkeyEnabled = enabled;
+    self.cycleWindowsHotkeyKeyCode = keyCode;
+    self.cycleWindowsHotkeyOption = option;
+    self.cycleWindowsHotkeyCommand = command;
+    self.cycleWindowsHotkeyControl = control;
+    self.cycleWindowsHotkeyShift = shift;
     [self notifyChanged];
     [self scheduleSave];
 }

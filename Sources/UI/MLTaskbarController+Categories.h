@@ -174,6 +174,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)activateOrLaunchItem:(MLTaskbarItem *)item;
 /** Locator confirm: raise + activate without soft-min toggle (doc/22). */
 - (void)raiseOnlyItem:(MLTaskbarItem *)item;
+/**
+ * Hotkey: next RunningWindow on the screen under the mouse (wrap; no PinnedOnly /
+ * RunningNoWindow). Prefer over raiseOnlyItem when latency matters — single raise.
+ */
+- (void)cycleRunningWindowsOnScreenUnderMouse;
 /** Locator live preview while panel stays key — no app activate / no focus steal. */
 - (void)previewRaiseItem:(MLTaskbarItem *)item;
 /** Restore a path previously removed via「隐藏任务芯片」. */

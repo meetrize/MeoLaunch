@@ -61,6 +61,9 @@
 @property (nonatomic, strong) NSButton *chipLocatorHotkeyEnabled;
 @property (nonatomic, strong) NSTextField *chipLocatorHotkeyLabel;
 @property (nonatomic, strong) MLHotKeyRecorder *chipLocatorHotkeyRecorder;
+@property (nonatomic, strong) NSButton *cycleWindowsHotkeyEnabled;
+@property (nonatomic, strong) NSTextField *cycleWindowsHotkeyLabel;
+@property (nonatomic, strong) MLHotKeyRecorder *cycleWindowsHotkeyRecorder;
 @property (nonatomic, strong) NSButton *taskbarEnabled;
 @property (nonatomic, strong) NSButton *taskbarAudioIndicator;
 @property (nonatomic, strong) NSButton *taskbarAIActivityIndicator;
@@ -584,6 +587,22 @@ static const CGFloat kPrefsValueW = 48;
     };
     [c addSubview:self.chipLocatorHotkeyRecorder];
     y += 36;
+
+    self.cycleWindowsHotkeyEnabled = [NSButton checkboxWithTitle:@""
+                                                          target:self
+                                                          action:@selector(prefsChanged:)];
+    self.cycleWindowsHotkeyEnabled.frame = NSMakeRect(kPrefsPad, y, checkW, 28);
+    [c addSubview:self.cycleWindowsHotkeyEnabled];
+    self.cycleWindowsHotkeyLabel = [self makeLabel:@"" frame:NSZeroRect];
+    self.cycleWindowsHotkeyLabel.hidden = YES;
+    [c addSubview:self.cycleWindowsHotkeyLabel];
+    self.cycleWindowsHotkeyRecorder =
+        [[MLHotKeyRecorder alloc] initWithFrame:NSMakeRect(kPrefsPad + checkW + 12, y, recorderW, 26)];
+    self.cycleWindowsHotkeyRecorder.onChange = ^{
+        [weakSelf hotkeyRecorderChanged];
+    };
+    [c addSubview:self.cycleWindowsHotkeyRecorder];
+    y += 36;
     return y;
 }
 
@@ -808,6 +827,8 @@ static const CGFloat kPrefsValueW = 48;
     self.hotkeyLabel.stringValue = [MLStrings t:@"prefs.hotkey_shortcut"];
     self.chipLocatorHotkeyEnabled.title = [MLStrings t:@"prefs.chip_locator_hotkey_enabled"];
     self.chipLocatorHotkeyLabel.stringValue = [MLStrings t:@"prefs.chip_locator_hotkey_shortcut"];
+    self.cycleWindowsHotkeyEnabled.title = [MLStrings t:@"prefs.cycle_windows_hotkey_enabled"];
+    self.cycleWindowsHotkeyLabel.stringValue = [MLStrings t:@"prefs.cycle_windows_hotkey_shortcut"];
     self.taskbarEnabled.title = [MLStrings t:@"prefs.taskbar_enabled"];
     self.taskbarAudioIndicator.title = [MLStrings t:@"prefs.taskbar_audio_indicator"];
     self.taskbarAIActivityIndicator.title = [MLStrings t:@"prefs.taskbar_ai_activity"];
@@ -884,7 +905,9 @@ static const CGFloat kPrefsValueW = 48;
 
 - (void)done:(id)sender {
     (void)sender;
-    if (self.hotkeyRecorder.isRecording || self.chipLocatorHotkeyRecorder.isRecording) {
+    if (self.hotkeyRecorder.isRecording ||
+        self.chipLocatorHotkeyRecorder.isRecording ||
+        self.cycleWindowsHotkeyRecorder.isRecording) {
         return;
     }
     [self.window performClose:nil];
@@ -933,6 +956,12 @@ static const CGFloat kPrefsValueW = 48;
                                         option:NO
                                        control:YES
                                          shift:NO];
+    self.cycleWindowsHotkeyEnabled.state = NSControlStateValueOn;
+    [self.cycleWindowsHotkeyRecorder setKeyCode:kVK_ANSI_6
+                                        command:YES
+                                         option:YES
+                                        control:NO
+                                          shift:YES];
     self.taskbarEnabled.state = NSControlStateValueOn;
     self.taskbarAudioIndicator.state = NSControlStateValueOn;
     self.taskbarAIActivityIndicator.state = NSControlStateValueOn;
@@ -961,6 +990,9 @@ static const CGFloat kPrefsValueW = 48;
 
     BOOL locOn = (self.chipLocatorHotkeyEnabled.state == NSControlStateValueOn);
     self.chipLocatorHotkeyRecorder.enabled = locOn;
+
+    BOOL cycleOn = (self.cycleWindowsHotkeyEnabled.state == NSControlStateValueOn);
+    self.cycleWindowsHotkeyRecorder.enabled = cycleOn;
 
     BOOL locCornerOn = (self.chipLocatorHotCorner.state == NSControlStateValueOn);
     self.chipLocatorCornerPopup.enabled = locCornerOn;
@@ -1428,6 +1460,13 @@ static const CGFloat kPrefsValueW = 48;
                                         option:self.config.chipLocatorHotkeyOption
                                        control:self.config.chipLocatorHotkeyControl
                                          shift:self.config.chipLocatorHotkeyShift];
+    self.cycleWindowsHotkeyEnabled.state =
+        self.config.cycleWindowsHotkeyEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    [self.cycleWindowsHotkeyRecorder setKeyCode:self.config.cycleWindowsHotkeyKeyCode
+                                        command:self.config.cycleWindowsHotkeyCommand
+                                         option:self.config.cycleWindowsHotkeyOption
+                                        control:self.config.cycleWindowsHotkeyControl
+                                          shift:self.config.cycleWindowsHotkeyShift];
     self.taskbarEnabled.state = self.config.taskbarEnabled ? NSControlStateValueOn : NSControlStateValueOff;
     self.taskbarAudioIndicator.state =
         self.config.taskbarAudioIndicatorEnabled ? NSControlStateValueOn : NSControlStateValueOff;
@@ -1489,6 +1528,13 @@ static const CGFloat kPrefsValueW = 48;
                                         command:self.chipLocatorHotkeyRecorder.capturedCommand
                                         control:self.chipLocatorHotkeyRecorder.capturedControl
                                           shift:self.chipLocatorHotkeyRecorder.capturedShift];
+
+    [self.config updateCycleWindowsHotkeyEnabled:(self.cycleWindowsHotkeyEnabled.state == NSControlStateValueOn)
+                                         keyCode:self.cycleWindowsHotkeyRecorder.capturedKeyCode
+                                          option:self.cycleWindowsHotkeyRecorder.capturedOption
+                                         command:self.cycleWindowsHotkeyRecorder.capturedCommand
+                                         control:self.cycleWindowsHotkeyRecorder.capturedControl
+                                           shift:self.cycleWindowsHotkeyRecorder.capturedShift];
 
     [self.config updateTaskbarEnabled:(self.taskbarEnabled.state == NSControlStateValueOn)];
     if (!self.taskbarAudioIndicator.hidden) {
