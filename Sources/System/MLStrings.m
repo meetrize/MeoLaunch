@@ -593,6 +593,10 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *sTable;
             @"en" : @"Display · %@",
             @"zh" : @"显示器 · %@",
         },
+        @"locator.section_pinned_launch" : @{
+            @"en" : @"Quick Launch",
+            @"zh" : @"快捷启动",
+        },
         @"locator.section_hidden" : @{
             @"en" : @"Hidden",
             @"zh" : @"已隐藏",
@@ -604,6 +608,10 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *sTable;
         @"locator.subtitle_pinned" : @{
             @"en" : @"Pinned",
             @"zh" : @"钉住",
+        },
+        @"locator.subtitle_launch" : @{
+            @"en" : @"Click to launch",
+            @"zh" : @"点击启动",
         },
         @"locator.subtitle_hidden" : @{
             @"en" : @"Hidden from taskbar",
