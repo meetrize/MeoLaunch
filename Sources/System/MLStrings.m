@@ -561,6 +561,14 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *sTable;
             @"en" : @"Locate shortcut",
             @"zh" : @"定位快捷键",
         },
+        @"locator.close" : @{
+            @"en" : @"Close",
+            @"zh" : @"关闭",
+        },
+        @"locator.subtitle_busy" : @{
+            @"en" : @"In conversation",
+            @"zh" : @"对话中",
+        },
         @"locator.search_placeholder" : @{
             @"en" : @"Search windows or apps",
             @"zh" : @"搜索窗口或应用",
@@ -620,6 +628,14 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *sTable;
         @"prefs.hide_system_dock_hint" : @{
             @"en" : @"Turns on Dock auto-hide and sets a very long edge delay so the Dock stays away while MeoLaunch’s taskbar is in use. Press ⌥⌘D to show the Dock temporarily. Turning this off restores your previous Dock settings.",
             @"zh" : @"开启程序坞自动隐藏，并将边缘唤出延迟设得极长，避免鼠标移到屏幕边缘时弹出。需要时可按 ⌥⌘D 临时显示。关闭本选项会恢复你原先的程序坞设置。",
+        },
+        @"prefs.chip_locator_hot_corner" : @{
+            @"en" : @"Open Chip Locator from hot corner",
+            @"zh" : @"鼠标移到屏幕角落打开快速定位",
+        },
+        @"prefs.chip_locator_hot_corner_hint" : @{
+            @"en" : @"Choose which screen corner opens or closes Chip Locator (same as the search button). Requires Accessibility. Avoid the same corner as the launcher hot corner. You can hide the taskbar search button if you only want the corner.",
+            @"zh" : @"选择屏幕哪个角打开/关闭快速定位面板（与搜索按钮相同）。需要辅助功能权限。尽量不要与启动台触发角相同。若只想用热区，可关掉任务栏搜索按钮。",
         },
         @"prefs.tab.general" : @{
             @"en" : @"General",

@@ -76,6 +76,8 @@
     "audio_indicator": true,
     "ai_activity_indicator": true,
     "chip_locator_button": true,
+    "chip_locator_hot_corner": false,
+    "chip_locator_hot_corner_position": "bottom_left",
     "window_poll_seconds": 1.0
   },
   "menubar": {
@@ -111,6 +113,8 @@
 | `taskbar.audio_indicator` | bool | 任务芯片声音指示（默认 true） |
 | `taskbar.ai_activity_indicator` | bool | Zed / Cursor 芯片 AI 对话/处理转圈指示（默认 true，见 [23-zed-ai-activity.md](./23-zed-ai-activity.md)、[24-cursor-ai-activity.md](./24-cursor-ai-activity.md)） |
 | `taskbar.chip_locator_button` | bool | 任务栏最左侧「快速定位」搜索按钮（默认 true） |
+| `taskbar.chip_locator_hot_corner` | bool | 鼠标移到屏幕角落打开/关闭快速定位（默认 false；需辅助功能） |
+| `taskbar.chip_locator_hot_corner_position` | string | 快速定位热区角落：`top_left` / `top_right` / `bottom_left` / `bottom_right`（默认 `bottom_left`） |
 | `taskbar.window_poll_seconds` | number | 窗口轮询间隔秒（0.5–5.0，默认 1.0） |
 | `menubar.memory_free.enabled` | bool | 菜单栏显示整机**剩余**内存 %（默认 false） |
 | `menubar.memory_free.interval_seconds` | number | 采样间隔秒（1.0–5.0，默认 2.0） |

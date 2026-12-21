@@ -42,6 +42,8 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
 @property (nonatomic, assign, readwrite) BOOL taskbarAudioIndicatorEnabled;
 @property (nonatomic, assign, readwrite) BOOL taskbarAIActivityIndicatorEnabled;
 @property (nonatomic, assign, readwrite) BOOL taskbarChipLocatorButtonEnabled;
+@property (nonatomic, assign, readwrite) BOOL chipLocatorHotCornerEnabled;
+@property (nonatomic, assign, readwrite) MLHotCornerPosition chipLocatorHotCornerPosition;
 @property (nonatomic, assign, readwrite) BOOL taskbarShowDesktopButtonEnabled;
 @property (nonatomic, assign, readwrite) NSTimeInterval taskbarWindowPollSeconds;
 @property (nonatomic, assign, readwrite) NSUInteger overlayIconCacheMax;
@@ -236,6 +238,8 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
     self.taskbarAudioIndicatorEnabled = YES;
     self.taskbarAIActivityIndicatorEnabled = YES;
     self.taskbarChipLocatorButtonEnabled = YES;
+    self.chipLocatorHotCornerEnabled = NO;
+    self.chipLocatorHotCornerPosition = MLHotCornerPositionBottomLeft;
     self.taskbarShowDesktopButtonEnabled = YES;
     self.taskbarWindowPollSeconds = 1.0;
     self.overlayIconCacheMax = 128;
@@ -415,6 +419,28 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
         if (tb[@"chip_locator_button"]) {
             self.taskbarChipLocatorButtonEnabled = [tb[@"chip_locator_button"] boolValue];
         }
+        if (tb[@"chip_locator_hot_corner"]) {
+            id rawCorner = tb[@"chip_locator_hot_corner"];
+            /* Legacy bool, or string corner / "off" (same vocabulary as hot_corner.corner). */
+            if ([rawCorner isKindOfClass:[NSString class]]) {
+                MLHotCornerPosition p = [[self class] cornerFromString:(NSString *)rawCorner];
+                if (p == MLHotCornerPositionOff) {
+                    self.chipLocatorHotCornerEnabled = NO;
+                } else {
+                    self.chipLocatorHotCornerEnabled = YES;
+                    self.chipLocatorHotCornerPosition = p;
+                }
+            } else {
+                self.chipLocatorHotCornerEnabled = [rawCorner boolValue];
+            }
+        }
+        if (tb[@"chip_locator_hot_corner_position"]) {
+            MLHotCornerPosition p =
+                [[self class] cornerFromString:[tb[@"chip_locator_hot_corner_position"] description]];
+            if (p != MLHotCornerPositionOff) {
+                self.chipLocatorHotCornerPosition = p;
+            }
+        }
         if (tb[@"show_desktop_button"]) {
             self.taskbarShowDesktopButtonEnabled = [tb[@"show_desktop_button"] boolValue];
         }
@@ -517,6 +543,9 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
             @"audio_indicator" : @(self.taskbarAudioIndicatorEnabled),
             @"ai_activity_indicator" : @(self.taskbarAIActivityIndicatorEnabled),
             @"chip_locator_button" : @(self.taskbarChipLocatorButtonEnabled),
+            @"chip_locator_hot_corner" : @(self.chipLocatorHotCornerEnabled),
+            @"chip_locator_hot_corner_position" :
+                [[self class] stringForCorner:self.chipLocatorHotCornerPosition],
             @"show_desktop_button" : @(self.taskbarShowDesktopButtonEnabled),
             @"window_poll_seconds" : @(self.taskbarWindowPollSeconds > 0 ? self.taskbarWindowPollSeconds : 1.0),
         },
@@ -892,6 +921,21 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
         return;
     }
     self.taskbarChipLocatorButtonEnabled = enabled;
+    [self notifyChanged];
+    [self scheduleSave];
+}
+
+- (void)updateChipLocatorHotCornerEnabled:(BOOL)enabled
+                                 position:(MLHotCornerPosition)position {
+    if (position == MLHotCornerPositionOff) {
+        position = MLHotCornerPositionBottomLeft;
+    }
+    if (self.chipLocatorHotCornerEnabled == enabled &&
+        self.chipLocatorHotCornerPosition == position) {
+        return;
+    }
+    self.chipLocatorHotCornerEnabled = enabled;
+    self.chipLocatorHotCornerPosition = position;
     [self notifyChanged];
     [self scheduleSave];
 }

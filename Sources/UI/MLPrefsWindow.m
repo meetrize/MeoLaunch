@@ -66,6 +66,9 @@
 @property (nonatomic, strong) NSButton *taskbarAIActivityIndicator;
 @property (nonatomic, strong) NSButton *hideSystemDock;
 @property (nonatomic, strong) NSTextField *hideSystemDockHint;
+@property (nonatomic, strong) NSButton *chipLocatorHotCorner;
+@property (nonatomic, strong) NSPopUpButton *chipLocatorCornerPopup;
+@property (nonatomic, strong) NSTextField *chipLocatorHotCornerHint;
 @property (nonatomic, strong) NSButton *memoryFreeEnabled;
 @property (nonatomic, strong) NSTextField *pollLabel;
 @property (nonatomic, strong) NSSlider *pollSlider;
@@ -624,6 +627,35 @@ static const CGFloat kPrefsValueW = 48;
     [c addSubview:self.hideSystemDockHint];
     y += 44;
 
+    {
+        NSRect left, right;
+        [self splitColumnsAtY:y height:26 left:&left right:&right];
+        self.chipLocatorHotCorner = [NSButton checkboxWithTitle:@""
+                                                         target:self
+                                                         action:@selector(prefsChanged:)];
+        self.chipLocatorHotCorner.frame = left;
+        [c addSubview:self.chipLocatorHotCorner];
+
+        self.chipLocatorCornerPopup =
+            [[NSPopUpButton alloc] initWithFrame:NSMakeRect(NSMinX(right), NSMinY(right), NSWidth(right), 26)
+                                       pullsDown:NO];
+        [self.chipLocatorCornerPopup addItemsWithTitles:@[ @"", @"", @"", @"" ]];
+        self.chipLocatorCornerPopup.target = self;
+        self.chipLocatorCornerPopup.action = @selector(prefsChanged:);
+        [c addSubview:self.chipLocatorCornerPopup];
+    }
+    y += 28;
+
+    self.chipLocatorHotCornerHint =
+        [self makeLabel:@""
+                  frame:NSMakeRect(kPrefsPad + 22, y, kPrefsContentW - kPrefsPad * 2 - 22, 36)];
+    self.chipLocatorHotCornerHint.font = [NSFont systemFontOfSize:11];
+    self.chipLocatorHotCornerHint.textColor = [NSColor secondaryLabelColor];
+    self.chipLocatorHotCornerHint.maximumNumberOfLines = 3;
+    self.chipLocatorHotCornerHint.lineBreakMode = NSLineBreakByWordWrapping;
+    [c addSubview:self.chipLocatorHotCornerHint];
+    y += 44;
+
     self.sectionHiddenChips = [self makeSectionTitle:@"" atY:&y inView:c];
     self.hiddenChipsHint = [self makeLabel:@"" frame:NSMakeRect(kPrefsPad, y, kPrefsContentW - kPrefsPad * 2, 28)];
     self.hiddenChipsHint.font = [NSFont systemFontOfSize:11];
@@ -781,6 +813,21 @@ static const CGFloat kPrefsValueW = 48;
     self.taskbarAIActivityIndicator.title = [MLStrings t:@"prefs.taskbar_ai_activity"];
     self.hideSystemDock.title = [MLStrings t:@"prefs.hide_system_dock"];
     self.hideSystemDockHint.stringValue = [MLStrings t:@"prefs.hide_system_dock_hint"];
+    self.chipLocatorHotCorner.title = [MLStrings t:@"prefs.chip_locator_hot_corner"];
+    {
+        NSInteger locCornerIdx = self.chipLocatorCornerPopup.indexOfSelectedItem;
+        [self.chipLocatorCornerPopup removeAllItems];
+        [self.chipLocatorCornerPopup addItemsWithTitles:@[
+            [MLStrings t:@"prefs.corner.top_left"],
+            [MLStrings t:@"prefs.corner.top_right"],
+            [MLStrings t:@"prefs.corner.bottom_left"],
+            [MLStrings t:@"prefs.corner.bottom_right"],
+        ]];
+        if (locCornerIdx >= 0 && locCornerIdx < self.chipLocatorCornerPopup.numberOfItems) {
+            [self.chipLocatorCornerPopup selectItemAtIndex:locCornerIdx];
+        }
+    }
+    self.chipLocatorHotCornerHint.stringValue = [MLStrings t:@"prefs.chip_locator_hot_corner_hint"];
     self.memoryFreeEnabled.title = [MLStrings t:@"prefs.memory_free_enabled"];
     self.pollLabel.stringValue = [MLStrings t:@"prefs.window_poll"];
     self.iconCacheLabel.stringValue = [MLStrings t:@"prefs.overlay_icon_cache"];
@@ -890,6 +937,8 @@ static const CGFloat kPrefsValueW = 48;
     self.taskbarAudioIndicator.state = NSControlStateValueOn;
     self.taskbarAIActivityIndicator.state = NSControlStateValueOn;
     self.hideSystemDock.state = NSControlStateValueOff;
+    self.chipLocatorHotCorner.state = NSControlStateValueOff;
+    [self selectChipLocatorPopupForPosition:MLHotCornerPositionBottomLeft];
     self.memoryFreeEnabled.state = NSControlStateValueOff;
     self.pollSlider.doubleValue = 10;
     [self updatePollValueLabel];
@@ -912,6 +961,9 @@ static const CGFloat kPrefsValueW = 48;
 
     BOOL locOn = (self.chipLocatorHotkeyEnabled.state == NSControlStateValueOn);
     self.chipLocatorHotkeyRecorder.enabled = locOn;
+
+    BOOL locCornerOn = (self.chipLocatorHotCorner.state == NSControlStateValueOn);
+    self.chipLocatorCornerPopup.enabled = locCornerOn;
 
     BOOL audioOK = [MLAppAudioMuteController isAvailable];
     self.taskbarAudioIndicator.hidden = !audioOK;
@@ -1149,6 +1201,30 @@ static const CGFloat kPrefsValueW = 48;
     [self.cornerPopup selectItemAtIndex:idx];
 }
 
+- (MLHotCornerPosition)chipLocatorPositionFromPopup {
+    switch (self.chipLocatorCornerPopup.indexOfSelectedItem) {
+        case 0: return MLHotCornerPositionTopLeft;
+        case 1: return MLHotCornerPositionTopRight;
+        case 2: return MLHotCornerPositionBottomLeft;
+        case 3: return MLHotCornerPositionBottomRight;
+        default: return MLHotCornerPositionBottomLeft;
+    }
+}
+
+- (void)selectChipLocatorPopupForPosition:(MLHotCornerPosition)p {
+    NSInteger idx = 2; /* bottom_left default */
+    switch (p) {
+        case MLHotCornerPositionTopLeft: idx = 0; break;
+        case MLHotCornerPositionTopRight: idx = 1; break;
+        case MLHotCornerPositionBottomLeft: idx = 2; break;
+        case MLHotCornerPositionBottomRight: idx = 3; break;
+        default: idx = 2; break;
+    }
+    if (self.chipLocatorCornerPopup && idx < self.chipLocatorCornerPopup.numberOfItems) {
+        [self.chipLocatorCornerPopup selectItemAtIndex:idx];
+    }
+}
+
 - (void)reloadExtraRootsTable {
     self.extraRootsCache = [self.config scanExtraRoots] ?: @[];
     [self.extraRootsTable reloadData];
@@ -1359,6 +1435,9 @@ static const CGFloat kPrefsValueW = 48;
         self.config.taskbarAIActivityIndicatorEnabled ? NSControlStateValueOn : NSControlStateValueOff;
     self.hideSystemDock.state =
         self.config.hideSystemDock ? NSControlStateValueOn : NSControlStateValueOff;
+    self.chipLocatorHotCorner.state =
+        self.config.chipLocatorHotCornerEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    [self selectChipLocatorPopupForPosition:self.config.chipLocatorHotCornerPosition];
     BOOL audioOK = [MLAppAudioMuteController isAvailable];
     self.taskbarAudioIndicator.hidden = !audioOK;
     self.taskbarAudioIndicator.enabled = audioOK && self.config.taskbarEnabled;
@@ -1419,6 +1498,9 @@ static const CGFloat kPrefsValueW = 48;
     [self.config updateTaskbarAIActivityIndicatorEnabled:
                      (self.taskbarAIActivityIndicator.state == NSControlStateValueOn)];
     [self.config updateHideSystemDock:(self.hideSystemDock.state == NSControlStateValueOn)];
+    [self.config updateChipLocatorHotCornerEnabled:
+                     (self.chipLocatorHotCorner.state == NSControlStateValueOn)
+                                          position:[self chipLocatorPositionFromPopup]];
     [self.config updateMemoryFreeEnabled:(self.memoryFreeEnabled.state == NSControlStateValueOn)];
     [self.config updateTaskbarWindowPollSeconds:[self pollSecondsFromSlider]];
     [self.config updateOverlayIconCacheMax:(NSUInteger)lround(self.iconCacheSlider.doubleValue)];

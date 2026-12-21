@@ -2,6 +2,7 @@
 
 #import "MLChipLocatorPanel.h"
 #import "MLConfigStore.h"
+#import "MLCursorActivityMonitor.h"
 #import "MLIconCache.h"
 #import "MLRunningAppsMonitor.h"
 #import "MLStrings.h"
@@ -9,6 +10,7 @@
 #import "MLTaskbarController+Categories.h"
 #import "MLTaskbarView.h"
 #import "MLWindowActivationMRU.h"
+#import "MLZedActivityMonitor.h"
 
 enum {
     MLChipLocatorDefaultVisibleRows = 10,
@@ -37,6 +39,7 @@ enum {
 @property (nonatomic, assign) BOOL showingAll;
 @property (nonatomic, strong) id resignObserver;
 @property (nonatomic, strong) id outsideClickMonitor;
+@property (nonatomic, strong) NSTimer *busyAnimationTimer;
 /** Ignore resign-key close while raiseOnly steals then returns focus. */
 @property (nonatomic, assign) BOOL suppressResignClose;
 @property (nonatomic, assign) NSInteger raiseShieldGeneration;
@@ -204,6 +207,8 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
     if (!self.visible) {
         return;
     }
+    [self.busyAnimationTimer invalidate];
+    self.busyAnimationTimer = nil;
     [self uninstallObservers];
     self.visible = NO;
     self.listOrderFrozen = NO;
@@ -468,6 +473,38 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
     return c.appName ?: @"";
 }
 
+- (void)syncBusyAnimationTimer {
+    BOOL anyBusy = NO;
+    for (MLChipLocatorCandidate *c in self.filteredCandidates) {
+        if (c.item.busy) {
+            anyBusy = YES;
+            break;
+        }
+    }
+    if (anyBusy && self.visible) {
+        if (self.busyAnimationTimer) {
+            return;
+        }
+        __weak typeof(self) weakSelf = self;
+        self.busyAnimationTimer =
+            [NSTimer timerWithTimeInterval:0.07
+                                   repeats:YES
+                                     block:^(NSTimer *timer) {
+                                         (void)timer;
+                                         __strong typeof(weakSelf) self = weakSelf;
+                                         if (!self || !self.visible) {
+                                             return;
+                                         }
+                                         [self.panel tickBusyAnimation];
+                                     }];
+        [[NSRunLoop mainRunLoop] addTimer:self.busyAnimationTimer
+                                  forMode:NSRunLoopCommonModes];
+    } else {
+        [self.busyAnimationTimer invalidate];
+        self.busyAnimationTimer = nil;
+    }
+}
+
 - (void)rebuildPanelRows {
     NSArray<MLChipLocatorCandidate *> *filtered = self.filteredCandidates ?: @[];
     NSMutableArray<MLChipLocatorRow *> *rows = [NSMutableArray array];
@@ -526,6 +563,7 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
         row.title = c.item.title.length > 0 ? c.item.title : c.appName;
         row.subtitle = [self subtitleForCandidate:c];
         row.iconPath = c.item.path;
+        row.busy = c.item.busy;
         [rows addObject:row];
         emitted++;
         if ((NSInteger)i == self.highlightIndex) {
@@ -555,6 +593,7 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
     self.panel.rows = rows;
     [self.panel updateEmptyMessage:nil];
     [self.panel reloadListKeepingHighlight:YES];
+    [self syncBusyAnimationTimer];
     (void)visibleCand;
 }
 
@@ -681,6 +720,18 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
                                              selector:@selector(runningAppsDidChange:)
                                                  name:MLRunningAppsDidChangeNotification
                                                object:self.taskbar.monitor];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(aiActivityDidChange:)
+                                                 name:MLCursorActivityDidChangeNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(aiActivityDidChange:)
+                                                 name:MLZedActivityDidChangeNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(aiActivityDidChange:)
+                                                 name:MLCursorTurnEndedNotification
+                                               object:nil];
     __weak typeof(self) weakSelf = self;
     self.resignObserver =
         [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidResignKeyNotification
@@ -718,6 +769,15 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
     [[NSNotificationCenter defaultCenter] removeObserver:self
                                                     name:MLRunningAppsDidChangeNotification
                                                   object:nil];
+    [[NSNotificationCenter defaultCenter] removeObserver:self
+                                                    name:MLCursorActivityDidChangeNotification
+                                                  object:nil];
+    [[NSNotificationCenter defaultCenter] removeObserver:self
+                                                    name:MLZedActivityDidChangeNotification
+                                                  object:nil];
+    [[NSNotificationCenter defaultCenter] removeObserver:self
+                                                    name:MLCursorTurnEndedNotification
+                                                  object:nil];
     if (self.resignObserver) {
         [[NSNotificationCenter defaultCenter] removeObserver:self.resignObserver];
         self.resignObserver = nil;
@@ -726,6 +786,20 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
         [NSEvent removeMonitor:self.outsideClickMonitor];
         self.outsideClickMonitor = nil;
     }
+    [self.busyAnimationTimer invalidate];
+    self.busyAnimationTimer = nil;
+}
+
+- (void)aiActivityDidChange:(NSNotification *)note {
+    (void)note;
+    if (!self.visible) {
+        return;
+    }
+    /* Busy flags live on bar items — refresh copies then redraw rows. */
+    if (self.listOrderFrozen) {
+        [self refreshFrozenCandidatesInPlace];
+    }
+    [self rebuildPanelRows];
 }
 
 - (void)runningAppsDidChange:(NSNotification *)note {

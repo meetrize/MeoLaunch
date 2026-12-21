@@ -73,6 +73,13 @@ FOUNDATION_EXPORT NSNotificationName const MLConfigStoreScanRootsDidChangeNotifi
 @property (nonatomic, assign, readonly) BOOL taskbarAIActivityIndicatorEnabled;
 /** Leftmost Chip Locator search button on the taskbar; default YES. */
 @property (nonatomic, assign, readonly) BOOL taskbarChipLocatorButtonEnabled;
+/**
+ * Open Chip Locator when the pointer enters a screen hot corner.
+ * Default NO. Independent of Overlay hot corner.
+ */
+@property (nonatomic, assign, readonly) BOOL chipLocatorHotCornerEnabled;
+/** Which corner opens Chip Locator when enabled; default bottom_left. */
+@property (nonatomic, assign, readonly) MLHotCornerPosition chipLocatorHotCornerPosition;
 /** Rightmost Show Desktop button on the taskbar; default YES. */
 @property (nonatomic, assign, readonly) BOOL taskbarShowDesktopButtonEnabled;
 @property (nonatomic, assign, readonly) NSTimeInterval taskbarWindowPollSeconds; /* default 1.0 */
@@ -121,6 +128,8 @@ FOUNDATION_EXPORT NSNotificationName const MLConfigStoreScanRootsDidChangeNotifi
 - (void)updateTaskbarAudioIndicatorEnabled:(BOOL)enabled;
 - (void)updateTaskbarAIActivityIndicatorEnabled:(BOOL)enabled;
 - (void)updateTaskbarChipLocatorButtonEnabled:(BOOL)enabled;
+- (void)updateChipLocatorHotCornerEnabled:(BOOL)enabled
+                                 position:(MLHotCornerPosition)position;
 - (void)updateTaskbarShowDesktopButtonEnabled:(BOOL)enabled;
 - (void)updateTaskbarWindowPollSeconds:(NSTimeInterval)seconds;
 - (void)updateOverlayIconCacheMax:(NSUInteger)maxEntries;

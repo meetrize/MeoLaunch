@@ -25,6 +25,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) NSString *title;
 @property (nonatomic, copy, nullable) NSString *subtitle;
 @property (nonatomic, copy, nullable) NSString *iconPath;
+@property (nonatomic, assign) BOOL busy; /* Cursor/Zed AI turn in progress */
 @property (nonatomic, assign) NSInteger candidateIndex; /* index into filtered candidates; -1 if n/a */
 @property (nonatomic, assign) NSUInteger remainingHiddenCount; /* for show-all footer */
 @end
@@ -44,6 +45,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setShowingAll:(BOOL)showingAll;
 - (void)updateEmptyMessage:(nullable NSString *)message;
 - (void)layoutForScreen:(NSScreen *)screen;
+/** Advance busy spinner phase and repaint busy rows (call from a timer). */
+- (void)tickBusyAnimation;
 
 @end
 

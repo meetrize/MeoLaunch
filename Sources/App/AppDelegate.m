@@ -46,6 +46,8 @@
 @property (nonatomic, strong) NSMenuItem *quitItem;
 @property (nonatomic, strong) MLOverlayController *overlay;
 @property (nonatomic, strong) MLHotCornerMonitor *hotCorner;
+/** Bottom-left hot corner dedicated to Chip Locator (prefs). */
+@property (nonatomic, strong) MLHotCornerMonitor *chipLocatorHotCorner;
 @property (nonatomic, strong) MLHotKeyManager *hotKey;
 @property (nonatomic, strong) MLConfigStore *config;
 @property (nonatomic, strong) MLLayoutStore *layoutStore;
@@ -93,6 +95,9 @@
     self.hotCorner = [[MLHotCornerMonitor alloc] init];
     self.hotCorner.delegate = self;
     [self.hotCorner applyConfig:self.config];
+    self.chipLocatorHotCorner = [[MLHotCornerMonitor alloc] init];
+    self.chipLocatorHotCorner.delegate = self;
+    [self applyChipLocatorHotCornerFromConfig];
 
     self.hotKey = [[MLHotKeyManager alloc] init];
     self.hotKey.delegate = self;
@@ -169,6 +174,7 @@
 
     [self setupStatusItem];
     [self setupHotCornerWithAccessibility];
+    [self applyChipLocatorHotCornerFromConfig];
     if (self.config.taskbarEnabled) {
         [self.taskbar start];
     }
@@ -252,6 +258,7 @@
     }
     [self applyMemoryStatusFromConfig];
     [self applySystemDockHideFromConfig];
+    [self applyChipLocatorHotCornerFromConfig];
     [self syncAppScanWatcherPaths];
     [self applyScanRefreshTimer];
 
@@ -267,6 +274,27 @@
 
 - (void)applySystemDockHideFromConfig {
     [MLSystemDockHider setSystemDockHidden:self.config.hideSystemDock];
+}
+
+- (void)applyChipLocatorHotCornerFromConfig {
+    if (!self.chipLocatorHotCorner) {
+        return;
+    }
+    BOOL on = self.config.chipLocatorHotCornerEnabled;
+    MLHotCornerPosition pos = self.config.chipLocatorHotCornerPosition;
+    if (pos == MLHotCornerPositionOff) {
+        pos = MLHotCornerPositionBottomLeft;
+    }
+    self.chipLocatorHotCorner.enabled = on;
+    self.chipLocatorHotCorner.position = pos;
+    self.chipLocatorHotCorner.sizePt = 14.0;
+    self.chipLocatorHotCorner.delayMs = 0;
+    BOOL a11y = [MLHotCornerMonitor isAccessibilityTrustedPrompting:NO];
+    if (on && a11y) {
+        [self.chipLocatorHotCorner start];
+    } else {
+        [self.chipLocatorHotCorner stop];
+    }
 }
 
 - (void)applyMemoryStatusFromConfig {
@@ -308,6 +336,7 @@
         [self.hotCorner applyConfig:self.config];
         [self.hotCorner start];
     }
+    [self applyChipLocatorHotCornerFromConfig];
 }
 
 - (void)applicationDidBecomeActive:(NSNotification *)notification {
@@ -717,12 +746,18 @@
 #pragma mark - MLHotCornerMonitorDelegate
 
 - (void)hotCornerMonitor:(MLHotCornerMonitor *)monitor proximityActive:(BOOL)active {
-    (void)monitor;
+    /* Only Overlay hot corner drives main-thread yield for running-apps scan. */
+    if (monitor == self.chipLocatorHotCorner) {
+        return;
+    }
     [self.runningApps setHotCornerProximityActive:active];
 }
 
 - (void)hotCornerMonitorDidTrigger:(MLHotCornerMonitor *)monitor {
-    (void)monitor;
+    if (monitor == self.chipLocatorHotCorner) {
+        [self.chipLocator toggle];
+        return;
+    }
     if ([self.overlay isVisible]) {
         [self.overlay hide];
         return;

@@ -3,10 +3,13 @@
 #import "MLIconCache.h"
 #import "MLStrings.h"
 
+#include <math.h>
+
 static const CGFloat kMLLocatorPanelWidth = 460.0;
 static const CGFloat kMLLocatorRowHeight = 38.0;
 static const CGFloat kMLLocatorHeaderHeight = 26.0;
 static const CGFloat kMLLocatorSearchHeight = 36.0;
+static const CGFloat kMLLocatorCloseSize = 28.0;
 static const CGFloat kMLLocatorCorner = 13.0;
 static const CGFloat kMLLocatorPad = 12.0;
 static const CGFloat kMLLocatorSearchCorner = 10.0;
@@ -77,6 +80,7 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
 @interface MLChipLocatorChromeView : NSView
 @property (nonatomic, weak) NSView *searchField;
 @property (nonatomic, weak) NSView *scrollView;
+@property (nonatomic, weak) NSView *closeButton;
 @end
 
 @implementation MLChipLocatorChromeView
@@ -86,11 +90,53 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
     NSView *hit = [content hitTest:inContent];
     BOOL onSearch = (hit == self.searchField || [hit isDescendantOf:self.searchField]);
     BOOL onList = (hit == self.scrollView || [hit isDescendantOf:self.scrollView]);
-    if (onSearch || onList) {
+    BOOL onClose = (hit == self.closeButton || [hit isDescendantOf:self.closeButton]);
+    if (onSearch || onList || onClose) {
         [super mouseDown:event];
         return;
     }
     [self.window performWindowDragWithEvent:event];
+}
+@end
+
+/** Small busy spinner overlaid on a locator row icon. */
+@interface MLLocatorBusyBadgeView : NSView
+@property (nonatomic, assign) CGFloat phase;
+@end
+
+@implementation MLLocatorBusyBadgeView
+- (BOOL)isFlipped {
+    return YES;
+}
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect b = self.bounds;
+    if (NSWidth(b) < 6 || NSHeight(b) < 6) {
+        return;
+    }
+    NSRect disc = NSInsetRect(b, 1.0, 1.0);
+    [[NSColor colorWithCalibratedWhite:0.08 alpha:0.46] setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:disc] fill];
+
+    NSRect ring = NSInsetRect(b, 4.0, 4.0);
+    if (NSWidth(ring) < 6.0) {
+        return;
+    }
+    [[NSColor colorWithCalibratedWhite:1.0 alpha:0.30] setStroke];
+    NSBezierPath *track = [NSBezierPath bezierPathWithOvalInRect:ring];
+    track.lineWidth = 1.6;
+    [track stroke];
+
+    NSBezierPath *arc = [NSBezierPath bezierPath];
+    [arc appendBezierPathWithArcWithCenter:NSMakePoint(NSMidX(ring), NSMidY(ring))
+                                    radius:NSWidth(ring) * 0.5
+                                startAngle:self.phase
+                                  endAngle:self.phase + 250.0
+                                 clockwise:NO];
+    [[NSColor colorWithCalibratedRed:0.25 green:0.62 blue:1.0 alpha:0.98] setStroke];
+    arc.lineWidth = 1.8;
+    arc.lineCapStyle = NSLineCapStyleRound;
+    [arc stroke];
 }
 @end
 
@@ -105,10 +151,12 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
 @property (nonatomic, strong) MLChipLocatorChromeView *chrome;
 @property (nonatomic, strong) NSView *searchShell;
 @property (nonatomic, strong) NSTextField *searchField;
+@property (nonatomic, strong) NSButton *closeButton;
 @property (nonatomic, strong) NSScrollView *scrollView;
 @property (nonatomic, strong) MLChipLocatorTableView *tableView;
 @property (nonatomic, strong) NSTextField *emptyLabel;
 @property (nonatomic, assign, readwrite) BOOL showingAll;
+@property (nonatomic, assign) CGFloat busyAnimationPhase;
 - (void)handleHoverAtTableRow:(NSInteger)tableRow;
 @end
 
@@ -221,6 +269,23 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
     [_searchShell addSubview:_searchField];
     [_chrome addSubview:_searchShell];
 
+    _closeButton = [NSButton buttonWithTitle:@""
+                                     target:self
+                                     action:@selector(closeClicked:)];
+    _closeButton.bezelStyle = NSBezelStyleInline;
+    _closeButton.bordered = NO;
+    _closeButton.image = [NSImage imageWithSystemSymbolName:@"xmark.circle.fill"
+                                   accessibilityDescription:@"Close"];
+    if (!_closeButton.image) {
+        _closeButton.title = @"✕";
+        _closeButton.font = [NSFont systemFontOfSize:14 weight:NSFontWeightMedium];
+    }
+    _closeButton.imagePosition = NSImageOnly;
+    _closeButton.contentTintColor = [NSColor secondaryLabelColor];
+    _closeButton.toolTip = [MLStrings t:@"locator.close"];
+    _closeButton.frame = NSMakeRect(0, 0, kMLLocatorCloseSize, kMLLocatorCloseSize);
+    [_chrome addSubview:_closeButton];
+
     _tableView = [[MLChipLocatorTableView alloc] initWithFrame:NSZeroRect];
     _tableView.locatorPanel = self;
     _tableView.headerView = nil;
@@ -261,11 +326,32 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
 
     _chrome.searchField = _searchShell; /* whole rounded shell is interactive / non-drag */
     _chrome.scrollView = _scrollView;
+    _chrome.closeButton = _closeButton;
 
     [_effectView addSubview:_chrome];
     self.contentView = _effectView;
     [self layoutSubviewsForHeight:320];
     return self;
+}
+
+- (void)closeClicked:(id)sender {
+    (void)sender;
+    [self.locatorDelegate chipLocatorPanelDidCancel:self];
+}
+
+- (void)tickBusyAnimation {
+    BOOL anyBusy = NO;
+    for (MLChipLocatorRow *r in self.rows) {
+        if (r.busy && !r.isSectionHeader && !r.isShowAllFooter && !r.isEmptyPlaceholder) {
+            anyBusy = YES;
+            break;
+        }
+    }
+    if (!anyBusy) {
+        return;
+    }
+    self.busyAnimationPhase = fmod(self.busyAnimationPhase + 24.0, 360.0);
+    [self.tableView reloadData];
 }
 
 - (BOOL)canBecomeKeyWindow {
@@ -345,11 +431,16 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
     self.chrome.frame = bounds;
     CGFloat innerW = kMLLocatorPanelWidth - kMLLocatorPad * 2;
     CGFloat searchY = height - kMLLocatorPad - kMLLocatorSearchHeight;
-    /* Search + list share the same horizontal inset (full width). */
-    self.searchShell.frame = NSMakeRect(kMLLocatorPad, searchY, innerW, kMLLocatorSearchHeight);
+    CGFloat closeGap = 8.0;
+    CGFloat searchW = innerW - kMLLocatorCloseSize - closeGap;
+    /* Search field + close button on one row. */
+    self.searchShell.frame = NSMakeRect(kMLLocatorPad, searchY, searchW, kMLLocatorSearchHeight);
     self.searchField.frame = self.searchShell.bounds;
     self.searchShell.layer.backgroundColor =
         [[[NSColor labelColor] colorWithAlphaComponent:0.08] CGColor];
+    CGFloat closeY = searchY + floor((kMLLocatorSearchHeight - kMLLocatorCloseSize) * 0.5);
+    self.closeButton.frame =
+        NSMakeRect(kMLLocatorPad + searchW + closeGap, closeY, kMLLocatorCloseSize, kMLLocatorCloseSize);
     CGFloat listTop = searchY - 8;
     CGFloat listH = listTop - kMLLocatorPad;
     self.scrollView.frame = NSMakeRect(kMLLocatorPad, kMLLocatorPad, innerW, listH);
@@ -522,6 +613,7 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
 
     NSView *cell = [tableView makeViewWithIdentifier:@"cand" owner:self];
     NSImageView *iconView = nil;
+    MLLocatorBusyBadgeView *busyBadge = nil;
     NSTextField *titleField = nil;
     NSTextField *subField = nil;
     NSView *hl = nil;
@@ -543,6 +635,11 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
         iconView.identifier = @"icon";
         iconView.imageScaling = NSImageScaleProportionallyUpOrDown;
         [cell addSubview:iconView];
+
+        busyBadge = [[MLLocatorBusyBadgeView alloc] initWithFrame:NSZeroRect];
+        busyBadge.identifier = @"busy";
+        busyBadge.hidden = YES;
+        [cell addSubview:busyBadge];
 
         titleField = [[NSTextField alloc] initWithFrame:NSZeroRect];
         titleField.identifier = @"title";
@@ -568,11 +665,19 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
                 hl = v;
             } else if ([v.identifier isEqualToString:@"icon"]) {
                 iconView = (NSImageView *)v;
+            } else if ([v.identifier isEqualToString:@"busy"]) {
+                busyBadge = (MLLocatorBusyBadgeView *)v;
             } else if ([v.identifier isEqualToString:@"title"]) {
                 titleField = (NSTextField *)v;
             } else if ([v.identifier isEqualToString:@"sub"]) {
                 subField = (NSTextField *)v;
             }
+        }
+        if (!busyBadge) {
+            busyBadge = [[MLLocatorBusyBadgeView alloc] initWithFrame:NSZeroRect];
+            busyBadge.identifier = @"busy";
+            busyBadge.hidden = YES;
+            [cell addSubview:busyBadge];
         }
     }
 
@@ -601,11 +706,26 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
         }
     }
 
-    iconView.frame = NSMakeRect(10, floor((kMLLocatorRowHeight - 28) * 0.5), 28, 28);
+    NSRect iconRect = NSMakeRect(10, floor((kMLLocatorRowHeight - 28) * 0.5), 28, 28);
+    iconView.frame = iconRect;
+    busyBadge.frame = iconRect;
+    busyBadge.phase = self.busyAnimationPhase;
+    busyBadge.hidden = !r.busy;
+    if (r.busy) {
+        [busyBadge setNeedsDisplay:YES];
+    }
     titleField.frame = NSMakeRect(46, 17, NSWidth(b) - 56, 16);
     subField.frame = NSMakeRect(46, 3, NSWidth(b) - 56, 14);
     titleField.stringValue = r.title ?: @"";
-    subField.stringValue = r.subtitle ?: @"";
+    if (r.busy) {
+        NSString *base = r.subtitle.length > 0 ? r.subtitle : @"";
+        NSString *busyTag = [MLStrings t:@"locator.subtitle_busy"];
+        subField.stringValue = base.length > 0
+                                   ? [NSString stringWithFormat:@"%@ · %@", base, busyTag]
+                                   : busyTag;
+    } else {
+        subField.stringValue = r.subtitle ?: @"";
+    }
 
     NSImage *img = nil;
     if (r.iconPath.length > 0 && self.iconCache) {
