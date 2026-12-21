@@ -573,6 +573,10 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *sTable;
             @"en" : @"Search windows or apps",
             @"zh" : @"搜索窗口或应用",
         },
+        @"locator.hint_keys" : @{
+            @"en" : @"↑↓ Select   ⏎ Open   Esc Close",
+            @"zh" : @"↑↓ 选择    ⏎ 打开    Esc 关闭",
+        },
         @"locator.section_this_display" : @{
             @"en" : @"This Display · %@",
             @"zh" : @"本显示器 · %@",

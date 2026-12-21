@@ -3,17 +3,28 @@
 #import "MLIconCache.h"
 #import "MLStrings.h"
 
+#import <QuartzCore/QuartzCore.h>
+
 #include <math.h>
 
-static const CGFloat kMLLocatorPanelWidth = 460.0;
-static const CGFloat kMLLocatorRowHeight = 38.0;
-static const CGFloat kMLLocatorHeaderHeight = 26.0;
-static const CGFloat kMLLocatorSearchHeight = 36.0;
-static const CGFloat kMLLocatorCloseSize = 28.0;
-static const CGFloat kMLLocatorCorner = 13.0;
-static const CGFloat kMLLocatorPad = 12.0;
-static const CGFloat kMLLocatorSearchCorner = 10.0;
-static const CGFloat kMLLocatorSearchHInset = 12.0;
+/* Compact Raycast / Spotlight–style metrics */
+static const CGFloat kMLLocatorPanelWidth = 420.0;
+static const CGFloat kMLLocatorRowHeight = 34.0;
+static const CGFloat kMLLocatorHeaderHeight = 20.0;
+static const CGFloat kMLLocatorFooterHeight = 30.0;
+static const CGFloat kMLLocatorSearchHeight = 30.0;
+static const CGFloat kMLLocatorCloseSize = 18.0;
+static const CGFloat kMLLocatorCorner = 12.0;
+static const CGFloat kMLLocatorPad = 8.0;
+static const CGFloat kMLLocatorSearchListGap = 6.0;
+static const CGFloat kMLLocatorListCorner = 8.0;
+static const CGFloat kMLLocatorListPad = 4.0;
+static const CGFloat kMLLocatorSearchCorner = 8.0;
+static const CGFloat kMLLocatorSearchIconSize = 14.0;
+static const CGFloat kMLLocatorSearchHInset = 28.0; /* left room for magnifier */
+static const CGFloat kMLLocatorHintHeight = 22.0;
+static const CGFloat kMLLocatorIconSize = 24.0;
+static const CGFloat kMLLocatorIntercell = 1.0;
 
 @implementation MLChipLocatorRow
 @end
@@ -25,8 +36,10 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
 @implementation MLLocatorSearchFieldCell
 
 - (NSRect)titleRectForBounds:(NSRect)rect {
-    NSRect r = NSInsetRect(rect, kMLLocatorSearchHInset, 0);
-    CGFloat textH = self.font ? ceil(self.font.boundingRectForFont.size.height) : 16.0;
+    NSRect r = NSInsetRect(rect, 0, 0);
+    r.origin.x += kMLLocatorSearchHInset;
+    r.size.width -= kMLLocatorSearchHInset + 6.0;
+    CGFloat textH = self.font ? ceil(self.font.boundingRectForFont.size.height) : 15.0;
     CGFloat h = MIN(textH + 2.0, NSHeight(r));
     r.origin.y += floor((NSHeight(r) - h) * 0.5);
     r.size.height = h;
@@ -81,6 +94,7 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
 @property (nonatomic, weak) NSView *searchField;
 @property (nonatomic, weak) NSView *scrollView;
 @property (nonatomic, weak) NSView *closeButton;
+@property (nonatomic, weak) NSView *listShell;
 @end
 
 @implementation MLChipLocatorChromeView
@@ -89,7 +103,8 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
     NSPoint inContent = [content convertPoint:event.locationInWindow fromView:nil];
     NSView *hit = [content hitTest:inContent];
     BOOL onSearch = (hit == self.searchField || [hit isDescendantOf:self.searchField]);
-    BOOL onList = (hit == self.scrollView || [hit isDescendantOf:self.scrollView]);
+    BOOL onList = (hit == self.scrollView || [hit isDescendantOf:self.scrollView] ||
+                   hit == self.listShell || [hit isDescendantOf:self.listShell]);
     BOOL onClose = (hit == self.closeButton || [hit isDescendantOf:self.closeButton]);
     if (onSearch || onList || onClose) {
         [super mouseDown:event];
@@ -118,13 +133,13 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
     [[NSColor colorWithCalibratedWhite:0.08 alpha:0.46] setFill];
     [[NSBezierPath bezierPathWithOvalInRect:disc] fill];
 
-    NSRect ring = NSInsetRect(b, 4.0, 4.0);
-    if (NSWidth(ring) < 6.0) {
+    NSRect ring = NSInsetRect(b, 3.5, 3.5);
+    if (NSWidth(ring) < 5.0) {
         return;
     }
     [[NSColor colorWithCalibratedWhite:1.0 alpha:0.30] setStroke];
     NSBezierPath *track = [NSBezierPath bezierPathWithOvalInRect:ring];
-    track.lineWidth = 1.6;
+    track.lineWidth = 1.5;
     [track stroke];
 
     NSBezierPath *arc = [NSBezierPath bezierPath];
@@ -134,7 +149,7 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
                                   endAngle:self.phase + 250.0
                                  clockwise:NO];
     [[NSColor colorWithCalibratedRed:0.25 green:0.62 blue:1.0 alpha:0.98] setStroke];
-    arc.lineWidth = 1.8;
+    arc.lineWidth = 1.6;
     arc.lineCapStyle = NSLineCapStyleRound;
     [arc stroke];
 }
@@ -150,14 +165,22 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
 @property (nonatomic, strong) NSVisualEffectView *effectView;
 @property (nonatomic, strong) MLChipLocatorChromeView *chrome;
 @property (nonatomic, strong) NSView *searchShell;
+@property (nonatomic, strong) NSImageView *searchIconView;
 @property (nonatomic, strong) NSTextField *searchField;
 @property (nonatomic, strong) NSButton *closeButton;
+@property (nonatomic, strong) NSView *listShell;
 @property (nonatomic, strong) NSScrollView *scrollView;
 @property (nonatomic, strong) MLChipLocatorTableView *tableView;
 @property (nonatomic, strong) NSTextField *emptyLabel;
+@property (nonatomic, strong) NSTextField *hintLabel;
 @property (nonatomic, assign, readwrite) BOOL showingAll;
 @property (nonatomic, assign) CGFloat busyAnimationPhase;
 - (void)handleHoverAtTableRow:(NSInteger)tableRow;
+- (void)updateScrollerVisibility;
+- (BOOL)isDarkAppearance;
+- (NSColor *)listBackgroundColor;
+- (NSColor *)searchShellColor;
+- (NSColor *)highlightFillColor;
 @end
 
 @implementation MLChipLocatorTableView
@@ -189,6 +212,39 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
 
 @implementation MLChipLocatorPanel
 
+- (BOOL)isDarkAppearance {
+    if (@available(macOS 10.14, *)) {
+        NSAppearanceName name =
+            [self.effectiveAppearance bestMatchFromAppearancesWithNames:@[
+                NSAppearanceNameAqua, NSAppearanceNameDarkAqua
+            ]];
+        return [name isEqualToString:NSAppearanceNameDarkAqua];
+    }
+    return NO;
+}
+
+- (NSColor *)listBackgroundColor {
+    /* Light: solid white card; dark: elevated surface. */
+    if ([self isDarkAppearance]) {
+        return [NSColor colorWithCalibratedWhite:0.18 alpha:1.0];
+    }
+    return [NSColor whiteColor];
+}
+
+- (NSColor *)searchShellColor {
+    if ([self isDarkAppearance]) {
+        return [[NSColor labelColor] colorWithAlphaComponent:0.10];
+    }
+    return [NSColor colorWithCalibratedWhite:0.96 alpha:1.0];
+}
+
+- (NSColor *)highlightFillColor {
+    if ([self isDarkAppearance]) {
+        return [NSColor colorWithCalibratedRed:0.28 green:0.42 blue:0.72 alpha:0.55];
+    }
+    return [NSColor colorWithCalibratedRed:0.90 green:0.93 blue:0.99 alpha:1.0];
+}
+
 - (instancetype)initPanel {
     NSRect content = NSMakeRect(0, 0, kMLLocatorPanelWidth, 320);
     /* Do NOT use NonactivatingPanel — search field must be able to become key. */
@@ -202,7 +258,6 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
     self.opaque = NO;
     self.backgroundColor = [NSColor clearColor];
     self.hasShadow = YES;
-    /* Stay above preview-raised app windows without fighting focus. */
     self.level = NSStatusWindowLevel + 1;
     self.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace |
                               NSWindowCollectionBehaviorFullScreenAuxiliary |
@@ -221,21 +276,39 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
     _query = @"";
     _showingAll = NO;
 
+    /*
+     * Transparent root content view so pixels outside the rounded card stay
+     * clear (NSVisualEffectView as contentView leaves opaque square corners).
+     */
+    NSView *root = [[NSView alloc] initWithFrame:content];
+    root.wantsLayer = YES;
+    root.layer.backgroundColor = [[NSColor clearColor] CGColor];
+    root.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+
+    /* Soft popover chrome — not the heavy Sidebar gray from the screenshot. */
     _effectView = [[NSVisualEffectView alloc] initWithFrame:content];
     _effectView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    _effectView.material = NSVisualEffectMaterialSidebar;
+    _effectView.material = NSVisualEffectMaterialPopover;
     _effectView.blendingMode = NSVisualEffectBlendingModeBehindWindow;
     _effectView.state = NSVisualEffectStateActive;
     _effectView.wantsLayer = YES;
     _effectView.layer.cornerRadius = kMLLocatorCorner;
     _effectView.layer.masksToBounds = YES;
+    if (@available(macOS 10.14, *)) {
+        _effectView.layer.cornerCurve = kCACornerCurveContinuous;
+    }
+    [self applyRoundedMaskToEffectView];
 
     NSView *border = [[NSView alloc] initWithFrame:_effectView.bounds];
+    border.identifier = @"locatorBorder";
     border.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     border.wantsLayer = YES;
     border.layer.cornerRadius = kMLLocatorCorner;
-    border.layer.borderWidth = 1.0;
-    border.layer.borderColor = [[NSColor colorWithWhite:1.0 alpha:0.35] CGColor];
+    if (@available(macOS 10.14, *)) {
+        border.layer.cornerCurve = kCACornerCurveContinuous;
+    }
+    border.layer.borderWidth = 0.5;
+    border.layer.borderColor = [[NSColor colorWithWhite:0.0 alpha:0.12] CGColor];
     border.layer.masksToBounds = YES;
     [_effectView addSubview:border];
 
@@ -244,21 +317,33 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
 
     CGFloat contentInnerW = kMLLocatorPanelWidth - kMLLocatorPad * 2;
     CGFloat searchY = content.size.height - kMLLocatorPad - kMLLocatorSearchHeight;
+
     _searchShell = [[NSView alloc] initWithFrame:NSMakeRect(kMLLocatorPad, searchY,
                                                             contentInnerW, kMLLocatorSearchHeight)];
     _searchShell.wantsLayer = YES;
     _searchShell.layer.cornerRadius = kMLLocatorSearchCorner;
     _searchShell.layer.masksToBounds = YES;
-    _searchShell.layer.backgroundColor =
-        [[[NSColor labelColor] colorWithAlphaComponent:0.08] CGColor];
+    _searchShell.layer.backgroundColor = [[self searchShellColor] CGColor];
+
+    _searchIconView = [[NSImageView alloc] initWithFrame:NSZeroRect];
+    _searchIconView.imageScaling = NSImageScaleProportionallyUpOrDown;
+    NSImage *mag = [NSImage imageWithSystemSymbolName:@"magnifyingglass"
+                             accessibilityDescription:nil];
+    if (mag) {
+        NSImageSymbolConfiguration *cfg =
+            [NSImageSymbolConfiguration configurationWithPointSize:12
+                                                            weight:NSFontWeightMedium];
+        _searchIconView.image = [mag imageWithSymbolConfiguration:cfg];
+        _searchIconView.contentTintColor = [NSColor tertiaryLabelColor];
+    }
+    [_searchShell addSubview:_searchIconView];
 
     _searchField = [[NSTextField alloc] initWithFrame:_searchShell.bounds];
     _searchField.cell = [[MLLocatorSearchFieldCell alloc] init];
     _searchField.placeholderString = [MLStrings t:@"locator.search_placeholder"];
-    _searchField.font = [NSFont systemFontOfSize:14 weight:NSFontWeightRegular];
+    _searchField.font = [NSFont systemFontOfSize:13 weight:NSFontWeightRegular];
     _searchField.editable = YES;
     _searchField.selectable = YES;
-    /* Transparent field over rounded shell — no system blue focus ring. */
     _searchField.bezeled = NO;
     _searchField.bordered = NO;
     _searchField.drawsBackground = NO;
@@ -274,17 +359,30 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
                                      action:@selector(closeClicked:)];
     _closeButton.bezelStyle = NSBezelStyleInline;
     _closeButton.bordered = NO;
-    _closeButton.image = [NSImage imageWithSystemSymbolName:@"xmark.circle.fill"
+    _closeButton.image = [NSImage imageWithSystemSymbolName:@"xmark"
                                    accessibilityDescription:@"Close"];
     if (!_closeButton.image) {
         _closeButton.title = @"✕";
-        _closeButton.font = [NSFont systemFontOfSize:14 weight:NSFontWeightMedium];
+        _closeButton.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+    } else {
+        NSImageSymbolConfiguration *cfg =
+            [NSImageSymbolConfiguration configurationWithPointSize:11
+                                                            weight:NSFontWeightMedium];
+        _closeButton.image = [_closeButton.image imageWithSymbolConfiguration:cfg];
     }
     _closeButton.imagePosition = NSImageOnly;
-    _closeButton.contentTintColor = [NSColor secondaryLabelColor];
+    _closeButton.contentTintColor = [NSColor tertiaryLabelColor];
     _closeButton.toolTip = [MLStrings t:@"locator.close"];
     _closeButton.frame = NSMakeRect(0, 0, kMLLocatorCloseSize, kMLLocatorCloseSize);
     [_chrome addSubview:_closeButton];
+
+    /* White (or dark elevated) list card. */
+    _listShell = [[NSView alloc] initWithFrame:NSZeroRect];
+    _listShell.wantsLayer = YES;
+    _listShell.layer.cornerRadius = kMLLocatorListCorner;
+    _listShell.layer.masksToBounds = YES;
+    _listShell.layer.backgroundColor = [[self listBackgroundColor] CGColor];
+    [_chrome addSubview:_listShell];
 
     _tableView = [[MLChipLocatorTableView alloc] initWithFrame:NSZeroRect];
     _tableView.locatorPanel = self;
@@ -294,12 +392,15 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
     _tableView.allowsEmptySelection = YES;
     _tableView.allowsMultipleSelection = NO;
     _tableView.backgroundColor = [NSColor clearColor];
-    _tableView.intercellSpacing = NSMakeSize(0, 2);
+    _tableView.intercellSpacing = NSMakeSize(0, kMLLocatorIntercell);
     _tableView.delegate = self;
     _tableView.dataSource = self;
     _tableView.target = self;
     _tableView.action = @selector(tableClicked:);
     _tableView.doubleAction = @selector(tableDoubleClicked:);
+    if (@available(macOS 11.0, *)) {
+        _tableView.style = NSTableViewStylePlain;
+    }
     NSTableColumn *col = [[NSTableColumn alloc] initWithIdentifier:@"row"];
     col.width = contentInnerW;
     [_tableView addTableColumn:col];
@@ -309,29 +410,61 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
     _scrollView.hasVerticalScroller = YES;
     _scrollView.hasHorizontalScroller = NO;
     _scrollView.autohidesScrollers = YES;
+    _scrollView.scrollerStyle = NSScrollerStyleOverlay;
     _scrollView.borderType = NSNoBorder;
     _scrollView.drawsBackground = NO;
     _scrollView.backgroundColor = [NSColor clearColor];
-    [_chrome addSubview:_scrollView];
+    /* Default: no vertical scroller until content overflows (see updateScrollerVisibility). */
+    _scrollView.verticalScrollElasticity = NSScrollElasticityAutomatic;
+    [_listShell addSubview:_scrollView];
 
     _emptyLabel = [[NSTextField alloc] initWithFrame:NSZeroRect];
     _emptyLabel.editable = NO;
     _emptyLabel.bordered = NO;
     _emptyLabel.drawsBackground = NO;
     _emptyLabel.alignment = NSTextAlignmentCenter;
-    _emptyLabel.font = [NSFont systemFontOfSize:13 weight:NSFontWeightRegular];
+    _emptyLabel.font = [NSFont systemFontOfSize:12 weight:NSFontWeightRegular];
     _emptyLabel.textColor = [NSColor secondaryLabelColor];
     _emptyLabel.hidden = YES;
-    [_chrome addSubview:_emptyLabel];
+    [_listShell addSubview:_emptyLabel];
 
-    _chrome.searchField = _searchShell; /* whole rounded shell is interactive / non-drag */
+    _hintLabel = [[NSTextField alloc] initWithFrame:NSZeroRect];
+    _hintLabel.editable = NO;
+    _hintLabel.bordered = NO;
+    _hintLabel.drawsBackground = NO;
+    _hintLabel.alignment = NSTextAlignmentCenter;
+    _hintLabel.font = [NSFont systemFontOfSize:10 weight:NSFontWeightRegular];
+    _hintLabel.textColor = [NSColor tertiaryLabelColor];
+    _hintLabel.stringValue = [MLStrings t:@"locator.hint_keys"];
+    [_chrome addSubview:_hintLabel];
+
+    _chrome.searchField = _searchShell;
     _chrome.scrollView = _scrollView;
     _chrome.closeButton = _closeButton;
+    _chrome.listShell = _listShell;
 
     [_effectView addSubview:_chrome];
-    self.contentView = _effectView;
+    [root addSubview:_effectView];
+    self.contentView = root;
     [self layoutSubviewsForHeight:320];
+    [self invalidateShadow];
     return self;
+}
+
+/** Stretchable rounded mask so vibrancy + window alpha clear outside corners. */
+- (void)applyRoundedMaskToEffectView {
+    CGFloat r = kMLLocatorCorner;
+    CGFloat edge = r * 2.0 + 1.0;
+    NSImage *img = [[NSImage alloc] initWithSize:NSMakeSize(edge, edge)];
+    [img lockFocus];
+    [[NSColor blackColor] set];
+    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(0, 0, edge, edge)
+                                     xRadius:r
+                                     yRadius:r] fill];
+    [img unlockFocus];
+    img.capInsets = NSEdgeInsetsMake(r, r, r, r);
+    img.resizingMode = NSImageResizingModeStretch;
+    self.effectView.maskImage = img;
 }
 
 - (void)closeClicked:(id)sender {
@@ -381,6 +514,7 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
     _rows = [rows copy] ?: @[];
     [self.tableView reloadData];
     [self scrollHighlightVisible];
+    [self updateScrollerVisibility];
 }
 
 - (void)updateEmptyMessage:(NSString *)message {
@@ -391,6 +525,27 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
     }
     self.emptyLabel.stringValue = message;
     self.emptyLabel.hidden = NO;
+}
+
+- (CGFloat)intrinsicListContentHeight {
+    NSUInteger n = self.rows.count;
+    if (n == 0) {
+        return kMLLocatorRowHeight * 3;
+    }
+    CGFloat listH = 0;
+    for (MLChipLocatorRow *row in self.rows) {
+        if (row.isSectionHeader) {
+            listH += kMLLocatorHeaderHeight;
+        } else if (row.isShowAllFooter) {
+            listH += kMLLocatorFooterHeight;
+        } else {
+            listH += kMLLocatorRowHeight;
+        }
+    }
+    if (n > 1) {
+        listH += (CGFloat)(n - 1) * kMLLocatorIntercell;
+    }
+    return listH;
 }
 
 - (void)layoutForScreen:(NSScreen *)screen {
@@ -413,40 +568,75 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
 }
 
 - (CGFloat)preferredContentHeightCappedAt:(CGFloat)maxH {
-    CGFloat listH = 0;
-    for (MLChipLocatorRow *row in self.rows) {
-        listH += row.isSectionHeader ? kMLLocatorHeaderHeight : kMLLocatorRowHeight;
-        listH += 2;
-    }
-    if (listH < kMLLocatorRowHeight * 3) {
-        listH = kMLLocatorRowHeight * 3;
-    }
-    CGFloat h = kMLLocatorPad + kMLLocatorSearchHeight + 8 + listH + kMLLocatorPad;
-    return MIN(MAX(h, 160), maxH);
+    CGFloat listH = [self intrinsicListContentHeight];
+    CGFloat listChrome = kMLLocatorListPad * 2;
+    CGFloat h = kMLLocatorPad + kMLLocatorSearchHeight + kMLLocatorSearchListGap + listChrome +
+                listH + kMLLocatorSearchListGap + kMLLocatorHintHeight + kMLLocatorPad;
+    return MIN(MAX(h, 140), maxH);
 }
 
 - (void)layoutSubviewsForHeight:(CGFloat)height {
     NSRect bounds = NSMakeRect(0, 0, kMLLocatorPanelWidth, height);
+    self.contentView.frame = bounds;
     self.effectView.frame = bounds;
     self.chrome.frame = bounds;
+    [self applyRoundedMaskToEffectView];
+
     CGFloat innerW = kMLLocatorPanelWidth - kMLLocatorPad * 2;
+    CGFloat closeGap = 6.0;
     CGFloat searchY = height - kMLLocatorPad - kMLLocatorSearchHeight;
-    CGFloat closeGap = 8.0;
     CGFloat searchW = innerW - kMLLocatorCloseSize - closeGap;
-    /* Search field + close button on one row. */
+
     self.searchShell.frame = NSMakeRect(kMLLocatorPad, searchY, searchW, kMLLocatorSearchHeight);
     self.searchField.frame = self.searchShell.bounds;
-    self.searchShell.layer.backgroundColor =
-        [[[NSColor labelColor] colorWithAlphaComponent:0.08] CGColor];
+    self.searchShell.layer.backgroundColor = [[self searchShellColor] CGColor];
+    CGFloat iconY = floor((kMLLocatorSearchHeight - kMLLocatorSearchIconSize) * 0.5);
+    self.searchIconView.frame =
+        NSMakeRect(9, iconY, kMLLocatorSearchIconSize, kMLLocatorSearchIconSize);
+
     CGFloat closeY = searchY + floor((kMLLocatorSearchHeight - kMLLocatorCloseSize) * 0.5);
     self.closeButton.frame =
         NSMakeRect(kMLLocatorPad + searchW + closeGap, closeY, kMLLocatorCloseSize, kMLLocatorCloseSize);
-    CGFloat listTop = searchY - 8;
-    CGFloat listH = listTop - kMLLocatorPad;
-    self.scrollView.frame = NSMakeRect(kMLLocatorPad, kMLLocatorPad, innerW, listH);
-    self.emptyLabel.frame = NSInsetRect(self.scrollView.frame, 8, 8);
+
+    self.hintLabel.stringValue = [MLStrings t:@"locator.hint_keys"];
+    self.hintLabel.frame =
+        NSMakeRect(kMLLocatorPad, kMLLocatorPad, innerW, kMLLocatorHintHeight);
+
+    CGFloat listBottom = kMLLocatorPad + kMLLocatorHintHeight + kMLLocatorSearchListGap;
+    CGFloat listTop = searchY - kMLLocatorSearchListGap;
+    CGFloat listH = listTop - listBottom;
+    self.listShell.frame = NSMakeRect(kMLLocatorPad, listBottom, innerW, listH);
+    self.listShell.layer.backgroundColor = [[self listBackgroundColor] CGColor];
+
+    CGFloat scrollPad = kMLLocatorListPad;
+    self.scrollView.frame =
+        NSMakeRect(scrollPad, scrollPad, innerW - scrollPad * 2, listH - scrollPad * 2);
+    self.emptyLabel.frame = NSInsetRect(self.scrollView.frame, 4, 4);
+
     NSTableColumn *col = self.tableView.tableColumns.firstObject;
-    col.width = innerW;
+    col.width = NSWidth(self.scrollView.frame);
+    [self updateScrollerVisibility];
+    [self invalidateShadow];
+}
+
+- (void)updateScrollerVisibility {
+    CGFloat contentH = [self intrinsicListContentHeight];
+    CGFloat viewH = NSHeight(self.scrollView.contentView.bounds);
+    if (viewH < 1) {
+        viewH = NSHeight(self.scrollView.frame);
+    }
+    BOOL needsScroll = contentH > viewH + 0.5;
+    /*
+     * Default open (≤10 rows): panel height fits content → no scrollbar.
+     * After「显示全部」or when capped by screen height → overlay scroller only.
+     */
+    self.scrollView.hasVerticalScroller = needsScroll;
+    self.scrollView.scrollerStyle = NSScrollerStyleOverlay;
+    self.scrollView.autohidesScrollers = YES;
+    if (!needsScroll) {
+        /* Pin to top so a leftover scroller thumb never shows. */
+        [self.tableView scrollRowToVisible:0];
+    }
 }
 
 - (void)reloadListKeepingHighlight:(BOOL)keep {
@@ -454,7 +644,6 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
     CGFloat maxH = self.screen.visibleFrame.size.height * 0.65;
     CGFloat contentH = [self preferredContentHeightCappedAt:maxH];
     NSRect f = self.frame;
-    /* Keep top edge stable when height changes (resize downward). */
     CGFloat top = NSMaxY(f);
     f.size.height = contentH;
     f.origin.y = top - contentH;
@@ -462,12 +651,12 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
     [self layoutSubviewsForHeight:contentH];
     [self.tableView reloadData];
     [self scrollHighlightVisible];
+    [self updateScrollerVisibility];
 }
 
 - (void)focusSearchField {
     [NSApp activateIgnoringOtherApps:YES];
     [self makeKeyAndOrderFront:nil];
-    /* Field editor needs a runloop turn after becoming key. */
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{
         __strong typeof(weakSelf) self = weakSelf;
@@ -543,6 +732,9 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
     if (r.isSectionHeader) {
         return kMLLocatorHeaderHeight;
     }
+    if (r.isShowAllFooter) {
+        return kMLLocatorFooterHeight;
+    }
     return kMLLocatorRowHeight;
 }
 
@@ -568,8 +760,8 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
             lab.editable = NO;
             lab.bordered = NO;
             lab.drawsBackground = NO;
-            lab.font = [NSFont systemFontOfSize:11 weight:NSFontWeightSemibold];
-            lab.textColor = [NSColor secondaryLabelColor];
+            lab.font = [NSFont systemFontOfSize:10 weight:NSFontWeightSemibold];
+            lab.textColor = [NSColor tertiaryLabelColor];
         }
         lab.stringValue = r.headerTitle ?: @"";
         return lab;
@@ -583,7 +775,8 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
             btn.bordered = NO;
             btn.target = self;
             btn.action = @selector(showAllClicked:);
-            btn.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+            btn.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
+            btn.contentTintColor = [NSColor systemBlueColor];
         }
         if (self.showingAll) {
             btn.title = [MLStrings t:@"locator.show_less"];
@@ -604,7 +797,7 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
             lab.bordered = NO;
             lab.drawsBackground = NO;
             lab.alignment = NSTextAlignmentCenter;
-            lab.font = [NSFont systemFontOfSize:13];
+            lab.font = [NSFont systemFontOfSize:12];
             lab.textColor = [NSColor secondaryLabelColor];
         }
         lab.stringValue = r.title ?: @"";
@@ -625,9 +818,8 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
         hl = [[NSView alloc] initWithFrame:NSZeroRect];
         hl.identifier = @"hl";
         hl.wantsLayer = YES;
-        hl.layer.cornerRadius = 8.0;
-        hl.layer.backgroundColor =
-            [[NSColor colorWithCalibratedRed:0.847 green:0.902 blue:0.980 alpha:1.0] CGColor];
+        hl.layer.cornerRadius = 6.0;
+        hl.layer.backgroundColor = [[self highlightFillColor] CGColor];
         hl.hidden = YES;
         [cell addSubview:hl];
 
@@ -646,7 +838,7 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
         titleField.editable = NO;
         titleField.bordered = NO;
         titleField.drawsBackground = NO;
-        titleField.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
+        titleField.font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
         titleField.lineBreakMode = NSLineBreakByTruncatingTail;
         [cell addSubview:titleField];
 
@@ -655,7 +847,7 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
         subField.editable = NO;
         subField.bordered = NO;
         subField.drawsBackground = NO;
-        subField.font = [NSFont systemFontOfSize:11 weight:NSFontWeightRegular];
+        subField.font = [NSFont systemFontOfSize:10.5 weight:NSFontWeightRegular];
         subField.textColor = [NSColor secondaryLabelColor];
         subField.lineBreakMode = NSLineBreakByTruncatingTail;
         [cell addSubview:subField];
@@ -685,28 +877,17 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
     if (NSWidth(b) < 10) {
         b = NSMakeRect(0, 0, NSWidth(tableView.bounds), kMLLocatorRowHeight);
     }
-    hl.frame = NSInsetRect(b, 2, 1);
+    hl.frame = NSInsetRect(b, 1, 0.5);
     BOOL highlighted = (r.candidateIndex == self.highlightedCandidateIndex);
     hl.hidden = !highlighted;
     if (highlighted) {
-        NSAppearance *app = self.effectiveAppearance;
-        BOOL dark = NO;
-        if (@available(macOS 10.14, *)) {
-            NSAppearanceName name =
-                [app bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua,
-                                                          NSAppearanceNameDarkAqua ]];
-            dark = [name isEqualToString:NSAppearanceNameDarkAqua];
-        }
-        if (dark) {
-            hl.layer.backgroundColor =
-                [[NSColor colorWithCalibratedRed:0.30 green:0.40 blue:0.55 alpha:0.85] CGColor];
-        } else {
-            hl.layer.backgroundColor =
-                [[NSColor colorWithCalibratedRed:0.847 green:0.902 blue:0.980 alpha:1.0] CGColor];
-        }
+        hl.layer.backgroundColor = [[self highlightFillColor] CGColor];
     }
 
-    NSRect iconRect = NSMakeRect(10, floor((kMLLocatorRowHeight - 28) * 0.5), 28, 28);
+    CGFloat iconPad = 6.0;
+    NSRect iconRect = NSMakeRect(iconPad,
+                                 floor((kMLLocatorRowHeight - kMLLocatorIconSize) * 0.5),
+                                 kMLLocatorIconSize, kMLLocatorIconSize);
     iconView.frame = iconRect;
     busyBadge.frame = iconRect;
     busyBadge.phase = self.busyAnimationPhase;
@@ -714,8 +895,11 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
     if (r.busy) {
         [busyBadge setNeedsDisplay:YES];
     }
-    titleField.frame = NSMakeRect(46, 17, NSWidth(b) - 56, 16);
-    subField.frame = NSMakeRect(46, 3, NSWidth(b) - 56, 14);
+
+    CGFloat textX = NSMaxX(iconRect) + 8.0;
+    CGFloat textW = NSWidth(b) - textX - 8.0;
+    titleField.frame = NSMakeRect(textX, 15, textW, 15);
+    subField.frame = NSMakeRect(textX, 2, textW, 13);
     titleField.stringValue = r.title ?: @"";
     if (r.busy) {
         NSString *base = r.subtitle.length > 0 ? r.subtitle : @"";
@@ -731,7 +915,7 @@ static const CGFloat kMLLocatorSearchHInset = 12.0;
     if (r.iconPath.length > 0 && self.iconCache) {
         img = [self.iconCache cachedIconForPath:r.iconPath];
         if (!img) {
-            img = [self.iconCache slimIconForPath:r.iconPath pointSize:32.0];
+            img = [self.iconCache slimIconForPath:r.iconPath pointSize:28.0];
         }
     }
     iconView.image = img;
@@ -805,7 +989,7 @@ doCommandBySelector:(SEL)commandSelector {
     NSString *chars = event.charactersIgnoringModifiers;
     if (chars.length == 1) {
         unichar c = [chars characterAtIndex:0];
-        if (c == 27) { /* Esc */
+        if (c == 27) {
             [self.locatorDelegate chipLocatorPanelDidCancel:self];
             return;
         }
