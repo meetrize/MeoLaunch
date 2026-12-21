@@ -1,0 +1,21 @@
+---
+description: 每次开发完成后必须运行 release_install.sh
+alwaysApply: true
+---
+
+# 开发完成 → 发布安装
+
+每当本会话完成一轮实质性开发（改代码、修 bug、做完功能点、构建验收通过）后，**必须**再执行：
+
+```bash
+./Scripts/release_install.sh
+```
+
+（仓库根目录：`/Volumes/SSD4T/pro/MeoLaunch`；也可用绝对路径 `/Volumes/SSD4T/pro/MeoLaunch/Scripts/release_install.sh`。）
+
+## 要求
+
+1. 不要只跑 `./Scripts/build.sh` 就结束；默认以 `release_install.sh` 收尾（会 release build、签名、安装到 `/Applications/MeoLaunch.app`）。
+2. 用户未要求「不要打开应用」时，用默认（安装后打开）；若上下文不适合抢焦点，可用 `--no-open`。
+3. 纯文档 / 仅改规则 / 用户明确说先别安装时，可跳过，并在回复里说明未安装。
+4. 安装失败要报告原因；不要假装已安装。
