@@ -217,6 +217,7 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
     }
     [self.busyAnimationTimer invalidate];
     self.busyAnimationTimer = nil;
+    [self.panel persistFrameOrigin];
     [self uninstallObservers];
     self.visible = NO;
     self.listOrderFrozen = NO;
@@ -668,6 +669,7 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
         row.subtitle = [self subtitleForCandidate:c];
         row.iconPath = c.item.path;
         row.busy = c.item.busy;
+        [self applyCloseActionToRow:row fromCandidate:c];
         [rows addObject:row];
     }
 
@@ -700,6 +702,7 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
             row.subtitle = [self subtitleForCandidate:c];
             row.iconPath = c.item.path;
             row.busy = c.item.busy;
+            [self applyCloseActionToRow:row fromCandidate:c];
             [rows addObject:row];
         }
     }
@@ -837,6 +840,45 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
     }
     self.highlightIndex = row;
     [self confirmHighlighted];
+}
+
+- (void)applyCloseActionToRow:(MLChipLocatorRow *)row
+                fromCandidate:(MLChipLocatorCandidate *)c {
+    MLTaskbarItem *it = c.item;
+    if (it.kind == MLTaskbarItemRunningWindow && it.windowID != 0) {
+        row.canClose = YES;
+        row.closeToolTip = [MLStrings t:@"locator.close_item"];
+    } else if (it.kind == MLTaskbarItemRunningNoWindow && it.pid > 0) {
+        row.canClose = YES;
+        row.closeToolTip = [MLStrings t:@"locator.quit_item"];
+    } else {
+        row.canClose = NO;
+        row.closeToolTip = nil;
+    }
+}
+
+- (void)chipLocatorPanel:(MLChipLocatorPanel *)panel didClickCloseCandidateIndex:(NSInteger)index {
+    (void)panel;
+    if (index < 0 || index >= (NSInteger)self.filteredCandidates.count) {
+        return;
+    }
+    MLChipLocatorCandidate *c = self.filteredCandidates[(NSUInteger)index];
+    /* Keep panel open; runningAppsDidChange will drop the closed row. */
+    self.suppressResignClose = YES;
+    [self.taskbar closeWindowForItem:c.item];
+    NSInteger gen = ++self.raiseShieldGeneration;
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+                       __strong typeof(weakSelf) self = weakSelf;
+                       if (!self || gen != self.raiseShieldGeneration) {
+                           return;
+                       }
+                       self.suppressResignClose = NO;
+                       if (self.visible) {
+                           [self.panel focusSearchField];
+                       }
+                   });
 }
 
 - (void)chipLocatorPanel:(MLChipLocatorPanel *)panel didHoverCandidateIndex:(NSInteger)index {

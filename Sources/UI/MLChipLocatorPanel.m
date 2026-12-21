@@ -24,6 +24,7 @@ static const CGFloat kMLLocatorSearchIconSize = 14.0;
 static const CGFloat kMLLocatorSearchHInset = 28.0; /* left room for magnifier */
 static const CGFloat kMLLocatorHintHeight = 22.0;
 static const CGFloat kMLLocatorIconSize = 24.0;
+static const CGFloat kMLLocatorCloseBtnSize = 20.0;
 static const CGFloat kMLLocatorIntercell = 1.0;
 
 @implementation MLChipLocatorRow
@@ -329,13 +330,24 @@ static const CGFloat kMLLocatorIntercell = 1.0;
 @property (nonatomic, assign, readwrite) BOOL showingAll;
 @property (nonatomic, assign) CGFloat busyAnimationPhase;
 @property (nonatomic, assign) NSTimeInterval lastShowAllClickAt;
+@property (nonatomic, assign) BOOL ignoreNextTableClick; /* ✕ button ate the click */
+@property (nonatomic, strong) id windowMoveObserver;
+@property (nonatomic, strong) NSTimer *persistOriginTimer;
 - (void)handleHoverAtTableRow:(NSInteger)tableRow;
 - (void)updateScrollerVisibility;
 - (BOOL)isDarkAppearance;
 - (NSColor *)listBackgroundColor;
 - (NSColor *)searchShellColor;
 - (NSColor *)highlightFillColor;
+- (nullable NSValue *)savedOriginValue;
+- (NSPoint)defaultOriginOnScreen:(NSScreen *)screen contentHeight:(CGFloat)contentH;
+- (NSRect)clampedFrame:(NSRect)frame preferringScreen:(NSScreen *)screen;
+- (void)schedulePersistFrameOrigin;
 @end
+
+static NSString *const kMLLocatorSavedOriginXKey = @"MLChipLocatorPanel.originX";
+static NSString *const kMLLocatorSavedOriginYKey = @"MLChipLocatorPanel.originY";
+static NSString *const kMLLocatorSavedOriginValidKey = @"MLChipLocatorPanel.originValid";
 
 @implementation MLChipLocatorTableView
 - (void)updateTrackingAreas {
@@ -602,7 +614,28 @@ static const CGFloat kMLLocatorIntercell = 1.0;
     self.contentView = root;
     [self layoutSubviewsForHeight:320];
     [self invalidateShadow];
+
+    __weak typeof(self) weakSelf = self;
+    _windowMoveObserver =
+        [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidMoveNotification
+                                                          object:self
+                                                           queue:[NSOperationQueue mainQueue]
+                                                      usingBlock:^(__unused NSNotification *note) {
+                                                          __strong typeof(weakSelf) self = weakSelf;
+                                                          if (!self || !self.isVisible) {
+                                                              return;
+                                                          }
+                                                          [self schedulePersistFrameOrigin];
+                                                      }];
     return self;
+}
+
+- (void)dealloc {
+    if (_windowMoveObserver) {
+        [[NSNotificationCenter defaultCenter] removeObserver:_windowMoveObserver];
+        _windowMoveObserver = nil;
+    }
+    [_persistOriginTimer invalidate];
 }
 
 /** Stretchable rounded mask so vibrancy + window alpha clear outside corners. */
@@ -702,6 +735,71 @@ static const CGFloat kMLLocatorIntercell = 1.0;
     return listH;
 }
 
+- (NSPoint)defaultOriginOnScreen:(NSScreen *)screen contentHeight:(CGFloat)contentH {
+    NSRect vis = screen.visibleFrame;
+    CGFloat x = NSMinX(vis) + floor((NSWidth(vis) - kMLLocatorPanelWidth) * 0.5);
+    /* True vertical center of the visible frame (was 0.72 top anchor → felt low). */
+    CGFloat y = NSMinY(vis) + floor((NSHeight(vis) - contentH) * 0.5);
+    return NSMakePoint(x, y);
+}
+
+- (NSValue *)savedOriginValue {
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    if (![ud boolForKey:kMLLocatorSavedOriginValidKey]) {
+        return nil;
+    }
+    CGFloat x = [ud doubleForKey:kMLLocatorSavedOriginXKey];
+    CGFloat y = [ud doubleForKey:kMLLocatorSavedOriginYKey];
+    return [NSValue valueWithPoint:NSMakePoint(x, y)];
+}
+
+- (NSRect)clampedFrame:(NSRect)frame preferringScreen:(NSScreen *)screen {
+    NSScreen *best = screen;
+    NSPoint probe = NSMakePoint(NSMidX(frame), NSMidY(frame));
+    for (NSScreen *s in NSScreen.screens) {
+        if (NSPointInRect(probe, s.frame)) {
+            best = s;
+            break;
+        }
+    }
+    if (!best) {
+        best = NSScreen.mainScreen ?: NSScreen.screens.firstObject;
+    }
+    if (!best) {
+        return frame;
+    }
+    NSRect vis = best.visibleFrame;
+    const CGFloat margin = 8.0;
+    /* Keep enough of the panel on-screen that search + a few rows remain usable. */
+    CGFloat minVisibleH = MIN(NSHeight(frame), 120.0);
+    CGFloat minVisibleW = MIN(NSWidth(frame), 160.0);
+    if (NSMaxX(frame) < NSMinX(vis) + minVisibleW) {
+        frame.origin.x = NSMinX(vis) + margin;
+    }
+    if (NSMinX(frame) > NSMaxX(vis) - minVisibleW) {
+        frame.origin.x = NSMaxX(vis) - NSWidth(frame) - margin;
+    }
+    if (NSMaxY(frame) < NSMinY(vis) + minVisibleH) {
+        frame.origin.y = NSMinY(vis) + margin;
+    }
+    if (NSMinY(frame) > NSMaxY(vis) - minVisibleH) {
+        frame.origin.y = NSMaxY(vis) - NSHeight(frame) - margin;
+    }
+    if (NSMinX(frame) < NSMinX(vis) + margin) {
+        frame.origin.x = NSMinX(vis) + margin;
+    }
+    if (NSMaxX(frame) > NSMaxX(vis) - margin) {
+        frame.origin.x = NSMaxX(vis) - NSWidth(frame) - margin;
+    }
+    if (NSMinY(frame) < NSMinY(vis) + margin) {
+        frame.origin.y = NSMinY(vis) + margin;
+    }
+    if (NSMaxY(frame) > NSMaxY(vis) - margin) {
+        frame.origin.y = NSMaxY(vis) - NSHeight(frame) - margin;
+    }
+    return frame;
+}
+
 - (void)layoutForScreen:(NSScreen *)screen {
     if (!screen) {
         screen = NSScreen.mainScreen ?: NSScreen.screens.firstObject;
@@ -712,13 +810,53 @@ static const CGFloat kMLLocatorIntercell = 1.0;
     NSRect vis = screen.visibleFrame;
     CGFloat maxH = floor(vis.size.height * 0.65);
     CGFloat contentH = [self preferredContentHeightCappedAt:maxH];
-    CGFloat x = NSMinX(vis) + floor((NSWidth(vis) - kMLLocatorPanelWidth) * 0.5);
-    CGFloat y = NSMinY(vis) + floor(NSHeight(vis) * 0.72) - contentH;
-    if (y < NSMinY(vis) + 20) {
-        y = NSMinY(vis) + 20;
+    NSPoint origin = [self defaultOriginOnScreen:screen contentHeight:contentH];
+    NSValue *saved = [self savedOriginValue];
+    if (saved) {
+        NSPoint p = saved.pointValue;
+        NSRect trial = NSMakeRect(p.x, p.y, kMLLocatorPanelWidth, contentH);
+        /* Accept saved origin only if the panel center still lands on some display. */
+        NSPoint mid = NSMakePoint(NSMidX(trial), NSMidY(trial));
+        BOOL onAny = NO;
+        for (NSScreen *s in NSScreen.screens) {
+            if (NSPointInRect(mid, s.visibleFrame) || NSPointInRect(mid, s.frame)) {
+                onAny = YES;
+                break;
+            }
+        }
+        if (onAny) {
+            origin = p;
+        }
     }
-    [self setFrame:NSMakeRect(x, y, kMLLocatorPanelWidth, contentH) display:YES];
+    NSRect frame = NSMakeRect(origin.x, origin.y, kMLLocatorPanelWidth, contentH);
+    frame = [self clampedFrame:frame preferringScreen:screen];
+    [self setFrame:frame display:YES];
     [self layoutSubviewsForHeight:contentH];
+}
+
+- (void)schedulePersistFrameOrigin {
+    [self.persistOriginTimer invalidate];
+    __weak typeof(self) weakSelf = self;
+    self.persistOriginTimer =
+        [NSTimer scheduledTimerWithTimeInterval:0.25
+                                        repeats:NO
+                                          block:^(__unused NSTimer *timer) {
+                                              __strong typeof(weakSelf) self = weakSelf;
+                                              [self persistFrameOrigin];
+                                          }];
+}
+
+- (void)persistFrameOrigin {
+    [self.persistOriginTimer invalidate];
+    self.persistOriginTimer = nil;
+    NSRect f = self.frame;
+    if (NSWidth(f) < 10 || NSHeight(f) < 10) {
+        return;
+    }
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    [ud setDouble:f.origin.x forKey:kMLLocatorSavedOriginXKey];
+    [ud setDouble:f.origin.y forKey:kMLLocatorSavedOriginYKey];
+    [ud setBool:YES forKey:kMLLocatorSavedOriginValidKey];
 }
 
 - (CGFloat)preferredContentHeightCappedAt:(CGFloat)maxH {
@@ -798,9 +936,11 @@ static const CGFloat kMLLocatorIntercell = 1.0;
     CGFloat maxH = self.screen.visibleFrame.size.height * 0.65;
     CGFloat contentH = [self preferredContentHeightCappedAt:maxH];
     NSRect f = self.frame;
+    /* Keep top edge stable when height changes (resize downward). */
     CGFloat top = NSMaxY(f);
     f.size.height = contentH;
     f.origin.y = top - contentH;
+    f = [self clampedFrame:f preferringScreen:self.screen];
     [self setFrame:f display:YES];
     [self layoutSubviewsForHeight:contentH];
     [self.tableView reloadData];
@@ -962,6 +1102,7 @@ static const CGFloat kMLLocatorIntercell = 1.0;
     MLLocatorBusyBadgeView *busyBadge = nil;
     NSTextField *titleField = nil;
     NSTextField *subField = nil;
+    NSButton *closeBtn = nil;
     NSView *hl = nil;
     if (!cell) {
         cell = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, kMLLocatorRowHeight)];
@@ -1004,6 +1145,27 @@ static const CGFloat kMLLocatorIntercell = 1.0;
         subField.textColor = [NSColor secondaryLabelColor];
         subField.lineBreakMode = NSLineBreakByTruncatingTail;
         [cell addSubview:subField];
+
+        closeBtn = [NSButton buttonWithTitle:@""
+                                     target:self
+                                     action:@selector(closeItemClicked:)];
+        closeBtn.identifier = @"close";
+        closeBtn.bezelStyle = NSBezelStyleInline;
+        closeBtn.bordered = NO;
+        closeBtn.imagePosition = NSImageOnly;
+        NSImage *xmark = [NSImage imageWithSystemSymbolName:@"xmark"
+                                   accessibilityDescription:nil];
+        if (xmark) {
+            NSImageSymbolConfiguration *cfg =
+                [NSImageSymbolConfiguration configurationWithPointSize:10
+                                                                weight:NSFontWeightMedium];
+            closeBtn.image = [xmark imageWithSymbolConfiguration:cfg];
+        } else {
+            closeBtn.title = @"✕";
+            closeBtn.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
+        }
+        closeBtn.contentTintColor = [NSColor tertiaryLabelColor];
+        [cell addSubview:closeBtn];
     } else {
         for (NSView *v in cell.subviews) {
             if ([v.identifier isEqualToString:@"hl"]) {
@@ -1016,6 +1178,8 @@ static const CGFloat kMLLocatorIntercell = 1.0;
                 titleField = (NSTextField *)v;
             } else if ([v.identifier isEqualToString:@"sub"]) {
                 subField = (NSTextField *)v;
+            } else if ([v.identifier isEqualToString:@"close"]) {
+                closeBtn = (NSButton *)v;
             }
         }
         if (!busyBadge) {
@@ -1023,6 +1187,28 @@ static const CGFloat kMLLocatorIntercell = 1.0;
             busyBadge.identifier = @"busy";
             busyBadge.hidden = YES;
             [cell addSubview:busyBadge];
+        }
+        if (!closeBtn) {
+            closeBtn = [NSButton buttonWithTitle:@""
+                                         target:self
+                                         action:@selector(closeItemClicked:)];
+            closeBtn.identifier = @"close";
+            closeBtn.bezelStyle = NSBezelStyleInline;
+            closeBtn.bordered = NO;
+            closeBtn.imagePosition = NSImageOnly;
+            NSImage *xmark = [NSImage imageWithSystemSymbolName:@"xmark"
+                                       accessibilityDescription:nil];
+            if (xmark) {
+                NSImageSymbolConfiguration *cfg =
+                    [NSImageSymbolConfiguration configurationWithPointSize:10
+                                                                    weight:NSFontWeightMedium];
+                closeBtn.image = [xmark imageWithSymbolConfiguration:cfg];
+            } else {
+                closeBtn.title = @"✕";
+                closeBtn.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
+            }
+            closeBtn.contentTintColor = [NSColor tertiaryLabelColor];
+            [cell addSubview:closeBtn];
         }
     }
 
@@ -1049,8 +1235,22 @@ static const CGFloat kMLLocatorIntercell = 1.0;
         [busyBadge setNeedsDisplay:YES];
     }
 
+    CGFloat closePad = 4.0;
+    CGFloat closeY = floor((kMLLocatorRowHeight - kMLLocatorCloseBtnSize) * 0.5);
+    closeBtn.frame = NSMakeRect(NSWidth(b) - closePad - kMLLocatorCloseBtnSize, closeY,
+                                kMLLocatorCloseBtnSize, kMLLocatorCloseBtnSize);
+    closeBtn.hidden = !r.canClose;
+    closeBtn.tag = r.candidateIndex;
+    closeBtn.toolTip = r.canClose
+                           ? (r.closeToolTip.length > 0 ? r.closeToolTip
+                                                        : [MLStrings t:@"locator.close_item"])
+                           : nil;
+    closeBtn.contentTintColor =
+        highlighted ? [NSColor secondaryLabelColor] : [NSColor tertiaryLabelColor];
+
     CGFloat textX = NSMaxX(iconRect) + 8.0;
-    CGFloat textW = NSWidth(b) - textX - 8.0;
+    CGFloat textRight = r.canClose ? (NSMinX(closeBtn.frame) - 6.0) : (NSWidth(b) - 8.0);
+    CGFloat textW = MAX(40.0, textRight - textX);
     titleField.frame = NSMakeRect(textX, 15, textW, 15);
     subField.frame = NSMakeRect(textX, 2, textW, 13);
     titleField.stringValue = r.title ?: @"";
@@ -1075,8 +1275,22 @@ static const CGFloat kMLLocatorIntercell = 1.0;
     return cell;
 }
 
+- (void)closeItemClicked:(NSButton *)sender {
+    NSInteger idx = sender.tag;
+    if (idx < 0) {
+        return;
+    }
+    /* Prevent the same mouse-up from also activating the row via table action. */
+    self.ignoreNextTableClick = YES;
+    [self.locatorDelegate chipLocatorPanel:self didClickCloseCandidateIndex:idx];
+}
+
 - (void)tableClicked:(id)sender {
     (void)sender;
+    if (self.ignoreNextTableClick) {
+        self.ignoreNextTableClick = NO;
+        return;
+    }
     NSInteger row = self.tableView.clickedRow;
     if (row < 0 || row >= (NSInteger)self.rows.count) {
         return;

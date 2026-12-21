@@ -565,6 +565,14 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *sTable;
             @"en" : @"Close",
             @"zh" : @"关闭",
         },
+        @"locator.close_item" : @{
+            @"en" : @"Close window",
+            @"zh" : @"关闭窗口",
+        },
+        @"locator.quit_item" : @{
+            @"en" : @"Quit app",
+            @"zh" : @"结束进程",
+        },
         @"locator.subtitle_busy" : @{
             @"en" : @"In conversation",
             @"zh" : @"对话中",

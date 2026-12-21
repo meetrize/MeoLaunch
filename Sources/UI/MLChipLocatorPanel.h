@@ -12,6 +12,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)chipLocatorPanelDidCancel:(MLChipLocatorPanel *)panel;
 - (void)chipLocatorPanelDidClickShowAll:(MLChipLocatorPanel *)panel;
 - (void)chipLocatorPanel:(MLChipLocatorPanel *)panel didClickRow:(NSInteger)row;
+/** Close window / quit process for a candidate (row ✕ button). */
+- (void)chipLocatorPanel:(MLChipLocatorPanel *)panel didClickCloseCandidateIndex:(NSInteger)index;
 /** Mouse hover over a candidate row (or keyboard highlight). */
 - (void)chipLocatorPanel:(MLChipLocatorPanel *)panel didHoverCandidateIndex:(NSInteger)index;
 @end
@@ -26,6 +28,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) NSString *subtitle;
 @property (nonatomic, copy, nullable) NSString *iconPath;
 @property (nonatomic, assign) BOOL busy; /* Cursor/Zed AI turn in progress */
+@property (nonatomic, assign) BOOL canClose; /* show ✕ — window close or quit process */
+@property (nonatomic, copy, nullable) NSString *closeToolTip;
 @property (nonatomic, assign) NSInteger candidateIndex; /* index into filtered candidates; -1 if n/a */
 @property (nonatomic, assign) NSUInteger remainingHiddenCount; /* for show-all footer */
 @end
@@ -44,7 +48,13 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)focusSearchField;
 - (void)setShowingAll:(BOOL)showingAll;
 - (void)updateEmptyMessage:(nullable NSString *)message;
+/**
+ * Place the panel on `screen`. Uses the last dragged origin when still on-screen;
+ * otherwise horizontally + vertically centered in the visible frame.
+ */
 - (void)layoutForScreen:(NSScreen *)screen;
+/** Persist current origin (call on hide / after user drag). */
+- (void)persistFrameOrigin;
 /** Advance busy spinner phase and repaint busy rows (call from a timer). */
 - (void)tickBusyAnimation;
 
