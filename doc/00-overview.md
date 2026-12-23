@@ -41,6 +41,7 @@
 | [25-plan.md](./25-plan.md) | C0–C6 任务卡 |
 | [26-taskbar-corner-icons.md](./26-taskbar-corner-icons.md) | 任务栏右下角自定义图标：多图标 / 快捷键模拟 / 显隐删除 |
 | [26-plan.md](./26-plan.md) | R0–R5 任务卡 |
+| [27-overlay-recent-apps.md](./27-overlay-recent-apps.md) | Overlay「最近打开」独立横条（不位移固定网格） |
 
 ## 产品定位
 

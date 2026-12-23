@@ -56,6 +56,8 @@
 @property (nonatomic, assign) BOOL rebuildPassFrontmostValid;
 @property (nonatomic, assign) CGWindowID cachedTopmostUserWID;
 @property (nonatomic, assign) NSTimeInterval cachedTopmostUserAt;
+/** Last window raised by cycle-windows hotkey (for wrap when frontmost not on bar). */
+@property (nonatomic, assign) CGWindowID cycleWindowsLastWID;
 @property (nonatomic, strong) NSTimer *visibilitySafetyTimer;
 @property (nonatomic, assign) BOOL started;
 @property (nonatomic, assign) BOOL fullscreenCheckPending;

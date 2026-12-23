@@ -10,6 +10,8 @@
 #import "MLGhostPanelProbe.h"
 #import "MLOverlayWindow.h"
 #import "MLPageIndicator.h"
+#import "MLRecentAppsStore.h"
+#import "MLRecentAppsStripView.h"
 #import "MLSearchField.h"
 #import "MLStrings.h"
 #import "MLTaskbarPinStore.h"
@@ -26,7 +28,7 @@
 
 #import <QuartzCore/QuartzCore.h>
 
-@interface MLOverlayController () <MLGridViewDelegate, MLPageIndicatorDelegate, MLDismissBackgroundViewDelegate, NSTextFieldDelegate, MLSearchFieldSettingsDelegate>
+@interface MLOverlayController () <MLGridViewDelegate, MLPageIndicatorDelegate, MLDismissBackgroundViewDelegate, NSTextFieldDelegate, MLSearchFieldSettingsDelegate, MLRecentAppsStripViewDelegate>
 @property (nonatomic, weak) MLConfigStore *config;
 @property (nonatomic, weak) MLLayoutStore *layoutStore;
 @property (nonatomic, strong) NSWindow *window;
@@ -35,6 +37,7 @@
 @property (nonatomic, strong) MLDismissBackgroundView *dismissBackground;
 @property (nonatomic, strong) MLGridView *gridView;
 @property (nonatomic, strong) MLSearchField *searchField;
+@property (nonatomic, strong) MLRecentAppsStripView *recentStrip;
 @property (nonatomic, strong) MLPageIndicator *pageIndicator;
 @property (nonatomic, strong) MLIconCache *iconCache;
 @property (nonatomic, strong) NSTextField *folderTitleField;
@@ -252,6 +255,10 @@ static void MLLogMemory(NSString *tag, NSUInteger iconCount) {
                                                      name:MLConfigStoreDidChangeNotification
                                                    object:nil];
         [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(recentAppsDidChange:)
+                                                     name:MLRecentAppsDidChangeNotification
+                                                   object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(screenParamsChanged:)
                                                      name:NSApplicationDidChangeScreenParametersNotification
                                                    object:nil];
@@ -293,11 +300,23 @@ static void MLLogMemory(NSString *tag, NSUInteger iconCount) {
 
 - (void)configDidChange:(NSNotification *)note {
     (void)note;
+    if (self.recentAppsStore && self.config.overlayRecentAppsMax > 0) {
+        [self.recentAppsStore trimToMaxCount:self.config.overlayRecentAppsMax];
+    }
     if (!self.visible) {
         return;
     }
     [self applyPreferredScreenFrame];
     [self applyBackdropAppearance];
+    [self refreshRecentStrip];
+}
+
+- (void)recentAppsDidChange:(NSNotification *)note {
+    (void)note;
+    if (!self.visible) {
+        return;
+    }
+    [self refreshRecentStrip];
 }
 
 - (void)screenParamsChanged:(NSNotification *)note {
@@ -441,7 +460,7 @@ static void MLLogMemory(NSString *tag, NSUInteger iconCount) {
     }
     [self.gridView reloadData];
     [self syncPageIndicator];
-    [self layoutChrome];
+    [self refreshRecentStrip];
 
     if (self.focusFolderTitleOnEnter && !self.folderTitleField.hidden) {
         self.focusFolderTitleOnEnter = NO;
@@ -612,6 +631,8 @@ static void MLLogMemory(NSString *tag, NSUInteger iconCount) {
     self.dismissBackground = nil;
     [self.searchField removeFromSuperview];
     self.searchField = nil;
+    [self.recentStrip removeFromSuperview];
+    self.recentStrip = nil;
     [self.folderTitleField removeFromSuperview];
     self.folderTitleField = nil;
     [self.pageIndicator removeFromSuperview];
@@ -669,7 +690,7 @@ static void MLLogMemory(NSString *tag, NSUInteger iconCount) {
     self.searchField.hidden = NO;
     [self.searchField setEnabled:YES];
 
-    CGFloat gridTop = topPad + searchH + searchGap;
+    CGFloat belowSearch = searchGap;
     if (self.folderTitleField && !self.folderTitleField.hidden) {
         CGFloat titleH = 28.0;
         CGFloat titleW = 320.0;
@@ -681,7 +702,7 @@ static void MLLogMemory(NSString *tag, NSUInteger iconCount) {
         if (self.folderTitleField.superview != content) {
             [content addSubview:self.folderTitleField positioned:NSWindowAbove relativeTo:self.searchField];
         }
-        gridTop = topPad + searchH + 12.0 + titleH + searchGap;
+        belowSearch = 12.0 + titleH + searchGap;
     } else if (self.folderTitleField.superview) {
         if ([self.folderTitleField currentEditor]) {
             [self.window endEditingFor:self.folderTitleField];
@@ -689,6 +710,25 @@ static void MLLogMemory(NSString *tag, NSUInteger iconCount) {
         [self.folderTitleField removeFromSuperview];
     }
 
+    BOOL showRecent = [self shouldShowRecentStrip];
+    CGFloat recentH = showRecent ? [MLRecentAppsStripView preferredHeight] : 0.0;
+    CGFloat recentGap = showRecent ? 10.0 : 0.0;
+    if (self.recentStrip) {
+        if (showRecent) {
+            CGFloat recentY = NSHeight(bounds) - topPad - searchH - belowSearch - recentH;
+            /* Non-flipped contentView: origin bottom-left. */
+            self.recentStrip.frame = NSMakeRect(0, recentY, NSWidth(bounds), recentH);
+            self.recentStrip.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
+            self.recentStrip.hidden = NO;
+            if (self.recentStrip.superview != content) {
+                [content addSubview:self.recentStrip positioned:NSWindowAbove relativeTo:self.searchField];
+            }
+        } else {
+            self.recentStrip.hidden = YES;
+        }
+    }
+
+    CGFloat gridTop = topPad + searchH + belowSearch + recentH + recentGap;
     self.gridView.frame = NSMakeRect(0,
                                      bottomPad,
                                      NSWidth(bounds),
@@ -726,6 +766,9 @@ static void MLLogMemory(NSString *tag, NSUInteger iconCount) {
         [content addSubview:self.dismissBackground positioned:NSWindowBelow relativeTo:self.gridView];
         [content addSubview:self.pageIndicator positioned:NSWindowAbove relativeTo:self.gridView];
         [content addSubview:self.searchField positioned:NSWindowAbove relativeTo:self.pageIndicator];
+        if (self.recentStrip && !self.recentStrip.hidden) {
+            [content addSubview:self.recentStrip positioned:NSWindowAbove relativeTo:self.searchField];
+        }
         if (self.folderTitleField && !self.folderTitleField.hidden) {
             [content addSubview:self.folderTitleField positioned:NSWindowAbove relativeTo:self.searchField];
         }
@@ -806,6 +849,13 @@ static void MLLogMemory(NSString *tag, NSUInteger iconCount) {
     self.searchField.settingsDelegate = self;
     self.searchField.identifier = @"ml.search";
     [content addSubview:self.searchField];
+
+    self.recentStrip = [[MLRecentAppsStripView alloc] initWithFrame:NSMakeRect(0, 0, 100, 80)];
+    self.recentStrip.delegate = self;
+    self.recentStrip.iconCache = self.iconCache;
+    self.recentStrip.identifier = @"ml.recent";
+    self.recentStrip.hidden = YES;
+    [content addSubview:self.recentStrip];
 
     /* Dedicated layer host — never set contentView.wantsLayer (breaks VisualEffect + editors). */
     MLAnimationHostView *animHost = [[MLAnimationHostView alloc] initWithFrame:content.bounds];
@@ -1065,6 +1115,7 @@ static void MLLogMemory(NSString *tag, NSUInteger iconCount) {
            view == self.dismissBackground ||
            view == self.gridView ||
            view == self.searchField ||
+           view == self.recentStrip ||
            view == self.folderTitleField ||
            view == self.pageIndicator ||
            view == self.animationHost;
@@ -1712,6 +1763,7 @@ static void MLLogMemory(NSString *tag, NSUInteger iconCount) {
      * S2: After first pixel — size grid + kick page-0 (+neighbor) Slim loads
      * this turn. Do not defer icon prefetch to showDeferredChrome.
      */
+    [self resetChromeAlpha];
     if (self.gridView) {
         [self layoutChrome];
         [self applyFilterWithQuery:@""];
@@ -2142,162 +2194,69 @@ doCommandBySelector:(SEL)commandSelector {
     self.gridView.alphaValue = 1.0;
     self.blurView.alphaValue = 1.0;
     self.tintView.alphaValue = 1.0;
+    self.searchField.alphaValue = 1.0;
+    self.recentStrip.alphaValue = 1.0;
     self.pageIndicator.alphaValue = 1.0;
     self.dismissBackground.alphaValue = 1.0;
 }
 
-- (void)gridView:(MLGridView *)gridView didActivateAppAtPath:(NSString *)path {
-    (void)gridView;
-    if (path.length == 0 || self.animating) {
-        return;
+- (BOOL)shouldShowRecentStrip {
+    if (!self.config.overlayRecentAppsEnabled || !self.recentAppsStore || !self.recentStrip) {
+        return NO;
     }
-    NSLog(@"[MeoLaunch] launch %@", path);
-    self.previousApp = nil;
-
-    NSInteger vis = self.gridView.selectedVisibleIndex;
-    if (vis < 0) {
-        vis = [self visibleIndexForPath:path];
-        if (vis >= 0) {
-            self.gridView.selectedVisibleIndex = vis;
-        }
-    }
-
-    NSRect iconRect = [self.gridView iconRectForVisibleIndex:vis];
-    NSImage *icon = [self.gridView iconImageForVisibleIndex:vis];
-    if (!icon && path.length) {
-        /* Never keep a multi-rep Workspace icon for the launch anim. */
-        CGFloat pts = NSIsEmptyRect(iconRect) ? self.iconCache.iconPointSize
-                                              : NSWidth(iconRect);
-        icon = [self.iconCache slimIconForPath:path pointSize:pts];
-    }
-
-    if (NSIsEmptyRect(iconRect) || !icon) {
-        [self removeEscapeMonitor];
-        self.showGeneration += 1;
-        [self finishHide];
-        [self openApplicationAtPath:path];
-        return;
-    }
-
-    NSView *content = self.window.contentView;
-    NSView *layerHost = self.animationHost ?: content;
-    NSRect startRect = [self.gridView convertRect:iconRect toView:layerHost];
-    /* Ensure a valid on-screen rect before animating */
-    if (NSWidth(startRect) < 8.0 || NSHeight(startRect) < 8.0) {
-        [self removeEscapeMonitor];
-        self.showGeneration += 1;
-        [self finishHide];
-        [self openApplicationAtPath:path];
-        return;
-    }
-
-    layerHost.wantsLayer = YES;
-    CGFloat w = NSWidth(startRect);
-    CGFloat h = NSHeight(startRect);
-    CGFloat midX = NSMidX(startRect);
-    CGFloat midY = NSMidY(startRect);
-
-    /* Rasterize icon into a free CALayer — AppKit rewrites NSView layer geometry,
-       which made scale appear to grow from a corner (biased right). */
-    NSImage *raster = [[NSImage alloc] initWithSize:NSMakeSize(w, h)];
-    [raster lockFocus];
-    [icon drawInRect:NSMakeRect(0, 0, w, h)
-            fromRect:NSZeroRect
-           operation:NSCompositingOperationSourceOver
-            fraction:1.0
-      respectFlipped:YES
-               hints:nil];
-    [raster unlockFocus];
-
-    NSRect proposed = NSMakeRect(0, 0, w, h);
-    CGImageRef cgImage = [raster CGImageForProposedRect:&proposed context:nil hints:nil];
-    if (!cgImage) {
-        [self removeEscapeMonitor];
-        self.showGeneration += 1;
-        [self finishHide];
-        [self openApplicationAtPath:path];
-        return;
-    }
-
-    CALayer *iconLayer = [CALayer layer];
-    iconLayer.contents = (__bridge id)cgImage;
-    iconLayer.contentsGravity = kCAGravityResize;
-    iconLayer.contentsScale = self.window.backingScaleFactor;
-    iconLayer.bounds = CGRectMake(0, 0, w, h);
-    iconLayer.anchorPoint = CGPointMake(0.5, 0.5);
-    iconLayer.position = CGPointMake(midX, midY);
-    iconLayer.opacity = 1.0;
-    [layerHost.layer addSublayer:iconLayer];
-
-    [self removeEscapeMonitor];
-    self.showGeneration += 1;
-    self.animating = YES;
-
-    /* Fade chrome; keep launch icon on its own layer animation. */
-    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
-        ctx.duration = 0.26;
-        ctx.allowsImplicitAnimation = YES;
-        self.gridView.animator.alphaValue = 0.0;
-        self.blurView.animator.alphaValue = 0.0;
-        self.tintView.animator.alphaValue = 0.0;
-        self.searchField.animator.alphaValue = 0.0;
-        self.pageIndicator.animator.alphaValue = 0.0;
-        self.dismissBackground.animator.alphaValue = 0.0;
-    } completionHandler:nil];
-
-    CABasicAnimation *scale = [CABasicAnimation animationWithKeyPath:@"transform"];
-    scale.fromValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
-    scale.toValue = [NSValue valueWithCATransform3D:CATransform3DMakeScale(1.65, 1.65, 1.0)];
-
-    CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
-    fade.fromValue = @1.0;
-    fade.toValue = @0.0;
-
-    CAAnimationGroup *group = [CAAnimationGroup animation];
-    group.animations = @[ scale, fade ];
-    group.duration = 0.28;
-    group.fillMode = kCAFillModeForwards;
-    group.removedOnCompletion = NO;
-    group.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-
-    __weak typeof(self) weakSelf = self;
-    [CATransaction begin];
-    [CATransaction setCompletionBlock:^{
-        __strong typeof(weakSelf) self = weakSelf;
-        if (!self) {
-            return;
-        }
-        [iconLayer removeFromSuperlayer];
-        [self resetChromeAlpha];
-        [self finishHide];
-        [self openApplicationAtPath:path];
-    }];
-    [iconLayer addAnimation:group forKey:@"ml.launch"];
-    [CATransaction commit];
-}
-
-- (void)openApplicationAtPath:(NSString *)path {
-    [MLAppLauncher openApplicationAtPath:path];
-}
-
-- (void)gridViewDidClickBackground:(MLGridView *)gridView {
-    (void)gridView;
     if (self.openFolderId.length > 0) {
-        [self exitFolderSavingTitle:YES];
-        return;
+        return NO;
     }
-    [self hide];
+    NSString *query = self.searchField.stringValue ?: @"";
+    if (![self queryIsEmpty:query]) {
+        return NO;
+    }
+    return self.recentAppsStore.paths.count > 0;
 }
 
-- (void)gridView:(MLGridView *)gridView
-    iconMenuFlags:(MLOverlayIconMenuFlags *)flags
- forVisibleIndex:(NSInteger)vis {
-    (void)vis;
+- (void)refreshRecentStrip {
+    if (!self.recentStrip) {
+        [self layoutChrome];
+        return;
+    }
+    /* Prune only when becoming visible — avoid disk hits on every filter keystroke. */
+    if (self.visible) {
+        [self.recentAppsStore pruneMissingApps];
+    }
+    NSUInteger maxCount = self.config.overlayRecentAppsMax > 0 ? self.config.overlayRecentAppsMax : 7;
+    [self.recentAppsStore trimToMaxCount:maxCount];
+    NSArray<NSString *> *all = self.recentAppsStore.paths ?: @[];
+    if (all.count > maxCount) {
+        all = [all subarrayWithRange:NSMakeRange(0, maxCount)];
+    }
+    self.recentStrip.paths = all;
+    /* Kick Slim loads in parallel with grid page-0 (no sync rasterize in drawRect). */
+    for (NSString *path in all) {
+        if (path.length == 0 || [self.iconCache cachedIconForPath:path]) {
+            continue;
+        }
+        __weak typeof(self) weakSelf = self;
+        [self.iconCache loadIconForPath:path onLoaded:^(__unused NSString *p, __unused NSImage *img) {
+            [weakSelf.recentStrip setNeedsDisplay:YES];
+        }];
+    }
+    [self.recentStrip reloadData];
+    [self layoutChrome];
+}
+
+- (void)recordRecentLaunchIfEnabled:(NSString *)path {
+    if (!self.config.overlayRecentAppsEnabled || !self.recentAppsStore || path.length == 0) {
+        return;
+    }
+    NSUInteger maxCount = self.config.overlayRecentAppsMax > 0 ? self.config.overlayRecentAppsMax : 7;
+    [self.recentAppsStore recordPath:path maxCount:maxCount];
+}
+
+- (void)fillIconMenuFlags:(MLOverlayIconMenuFlags *)flags forAppPath:(NSString *)path {
     if (!flags) {
         return;
     }
-    NSString *path = flags.appPath.length ? flags.appPath : [gridView appPathAtVisibleIndex:vis];
-    if (path.length == 0 || [gridView isFolderAtVisibleIndex:vis]) {
+    if (path.length == 0) {
         flags.isApp = NO;
         flags.canPin = NO;
         flags.folderIds = @[];
@@ -2333,26 +2292,35 @@ doCommandBySelector:(SEL)commandSelector {
     flags.folderNames = names;
 }
 
-- (void)gridView:(MLGridView *)gridView
-    didSelectIconMenuAction:(MLOverlayIconMenuAction)action
-            atVisibleIndex:(NSInteger)vis
-                  folderId:(NSString *)folderId {
-    NSString *path = [gridView appPathAtVisibleIndex:vis];
+- (void)handleIconMenuAction:(MLOverlayIconMenuAction)action
+                     forPath:(NSString *)path
+                    folderId:(NSString *)folderId {
     if (path.length == 0) {
         return;
     }
     path = path.stringByStandardizingPath;
-
     switch (action) {
-        case MLOverlayIconMenuActionOpen:
-            gridView.selectedVisibleIndex = vis;
-            [self gridView:gridView didActivateAppAtPath:path];
+        case MLOverlayIconMenuActionOpen: {
+            NSInteger recentIdx = [self.recentStrip.paths indexOfObject:path];
+            if (recentIdx == NSNotFound) {
+                recentIdx = [self.recentStrip.paths indexOfObject:path.stringByStandardizingPath];
+            }
+            if (recentIdx != NSNotFound && self.recentStrip && !self.recentStrip.hidden) {
+                NSRect iconRect = [self.recentStrip iconRectAtIndex:recentIdx];
+                NSImage *icon = [self.recentStrip iconImageAtIndex:recentIdx];
+                [self activateAppAtPath:path
+                              iconImage:icon
+                         iconRectInView:iconRect
+                               fromView:self.recentStrip];
+            } else {
+                [self activateAppAtPath:path
+                              iconImage:nil
+                         iconRectInView:NSZeroRect
+                               fromView:nil];
+            }
             break;
+        }
         case MLOverlayIconMenuActionRevealInFinder:
-            /* Instant hide: do not leave a translucent overlay while MeoFind
-             * loads / selects the .app — that felt stuck for seconds.
-             * Clear previousApp: finishHide would otherwise re-activate the
-             * pre-overlay app and steal focus from a cold-starting MeoFind. */
             self.previousApp = nil;
             [self hideImmediate];
             [self revealAppInFinderAtPath:path];
@@ -2387,6 +2355,231 @@ doCommandBySelector:(SEL)commandSelector {
             [self presentUninstallForAppAtPath:path];
             break;
     }
+}
+
+- (void)activateAppAtPath:(NSString *)path
+                iconImage:(NSImage *)icon
+           iconRectInView:(NSRect)iconRect
+                 fromView:(NSView *)sourceView {
+    if (path.length == 0 || self.animating) {
+        return;
+    }
+    NSLog(@"[MeoLaunch] launch %@", path);
+    self.previousApp = nil;
+    [self recordRecentLaunchIfEnabled:path];
+
+    if (!icon && path.length) {
+        CGFloat pts = NSIsEmptyRect(iconRect) ? self.iconCache.iconPointSize
+                                              : NSWidth(iconRect);
+        if (pts < 8.0) {
+            pts = 64.0;
+        }
+        icon = [self.iconCache slimIconForPath:path pointSize:pts];
+    }
+
+    if (NSIsEmptyRect(iconRect) || !icon || !sourceView) {
+        [self removeEscapeMonitor];
+        self.showGeneration += 1;
+        [self finishHide];
+        [self openApplicationAtPath:path];
+        return;
+    }
+
+    NSView *content = self.window.contentView;
+    NSView *layerHost = self.animationHost ?: content;
+    NSRect startRect = [sourceView convertRect:iconRect toView:layerHost];
+    if (NSWidth(startRect) < 8.0 || NSHeight(startRect) < 8.0) {
+        [self removeEscapeMonitor];
+        self.showGeneration += 1;
+        [self finishHide];
+        [self openApplicationAtPath:path];
+        return;
+    }
+
+    layerHost.wantsLayer = YES;
+    CGFloat w = NSWidth(startRect);
+    CGFloat h = NSHeight(startRect);
+    CGFloat midX = NSMidX(startRect);
+    CGFloat midY = NSMidY(startRect);
+
+    NSImage *raster = [[NSImage alloc] initWithSize:NSMakeSize(w, h)];
+    [raster lockFocus];
+    [icon drawInRect:NSMakeRect(0, 0, w, h)
+            fromRect:NSZeroRect
+           operation:NSCompositingOperationSourceOver
+            fraction:1.0
+      respectFlipped:YES
+               hints:nil];
+    [raster unlockFocus];
+
+    NSRect proposed = NSMakeRect(0, 0, w, h);
+    CGImageRef cgImage = [raster CGImageForProposedRect:&proposed context:nil hints:nil];
+    if (!cgImage) {
+        [self removeEscapeMonitor];
+        self.showGeneration += 1;
+        [self finishHide];
+        [self openApplicationAtPath:path];
+        return;
+    }
+
+    CALayer *iconLayer = [CALayer layer];
+    iconLayer.contents = (__bridge id)cgImage;
+    iconLayer.contentsGravity = kCAGravityResize;
+    iconLayer.contentsScale = self.window.backingScaleFactor;
+    iconLayer.bounds = CGRectMake(0, 0, w, h);
+    iconLayer.anchorPoint = CGPointMake(0.5, 0.5);
+    iconLayer.position = CGPointMake(midX, midY);
+    iconLayer.opacity = 1.0;
+    [layerHost.layer addSublayer:iconLayer];
+
+    [self removeEscapeMonitor];
+    self.showGeneration += 1;
+    self.animating = YES;
+
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
+        ctx.duration = 0.26;
+        ctx.allowsImplicitAnimation = YES;
+        self.gridView.animator.alphaValue = 0.0;
+        self.blurView.animator.alphaValue = 0.0;
+        self.tintView.animator.alphaValue = 0.0;
+        self.searchField.animator.alphaValue = 0.0;
+        self.recentStrip.animator.alphaValue = 0.0;
+        self.pageIndicator.animator.alphaValue = 0.0;
+        self.dismissBackground.animator.alphaValue = 0.0;
+    } completionHandler:nil];
+
+    CABasicAnimation *scale = [CABasicAnimation animationWithKeyPath:@"transform"];
+    scale.fromValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+    scale.toValue = [NSValue valueWithCATransform3D:CATransform3DMakeScale(1.65, 1.65, 1.0)];
+
+    CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    fade.fromValue = @1.0;
+    fade.toValue = @0.0;
+
+    CAAnimationGroup *group = [CAAnimationGroup animation];
+    group.animations = @[ scale, fade ];
+    group.duration = 0.28;
+    group.fillMode = kCAFillModeForwards;
+    group.removedOnCompletion = NO;
+    group.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+
+    __weak typeof(self) weakSelf = self;
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:^{
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) {
+            return;
+        }
+        [iconLayer removeFromSuperlayer];
+        [self resetChromeAlpha];
+        [self finishHide];
+        [self openApplicationAtPath:path];
+    }];
+    [iconLayer addAnimation:group forKey:@"ml.launch"];
+    [CATransaction commit];
+}
+
+- (void)gridView:(MLGridView *)gridView didActivateAppAtPath:(NSString *)path {
+    (void)gridView;
+    if (path.length == 0 || self.animating) {
+        return;
+    }
+
+    NSInteger vis = self.gridView.selectedVisibleIndex;
+    if (vis < 0) {
+        vis = [self visibleIndexForPath:path];
+        if (vis >= 0) {
+            self.gridView.selectedVisibleIndex = vis;
+        }
+    }
+
+    NSRect iconRect = [self.gridView iconRectForVisibleIndex:vis];
+    NSImage *icon = [self.gridView iconImageForVisibleIndex:vis];
+    [self activateAppAtPath:path iconImage:icon iconRectInView:iconRect fromView:self.gridView];
+}
+
+- (void)recentAppsStrip:(MLRecentAppsStripView *)strip didActivatePath:(NSString *)path {
+    (void)strip;
+    if (path.length == 0 || self.animating) {
+        return;
+    }
+    NSInteger idx = [self.recentStrip.paths indexOfObject:path];
+    if (idx == NSNotFound) {
+        idx = [self.recentStrip.paths indexOfObject:path.stringByStandardizingPath];
+    }
+    NSRect iconRect = [self.recentStrip iconRectAtIndex:idx];
+    NSImage *icon = [self.recentStrip iconImageAtIndex:idx];
+    [self activateAppAtPath:path iconImage:icon iconRectInView:iconRect fromView:self.recentStrip];
+}
+
+- (void)recentAppsStripDidClickBackground:(MLRecentAppsStripView *)strip {
+    (void)strip;
+    if (self.openFolderId.length > 0) {
+        [self exitFolderSavingTitle:YES];
+        return;
+    }
+    [self hide];
+}
+
+- (void)recentAppsStrip:(MLRecentAppsStripView *)strip
+         iconMenuFlags:(MLOverlayIconMenuFlags *)flags
+               forPath:(NSString *)path {
+    (void)strip;
+    [self fillIconMenuFlags:flags forAppPath:path];
+}
+
+- (void)recentAppsStrip:(MLRecentAppsStripView *)strip
+ didSelectIconMenuAction:(MLOverlayIconMenuAction)action
+                forPath:(NSString *)path
+               folderId:(NSString *)folderId {
+    (void)strip;
+    [self handleIconMenuAction:action forPath:path folderId:folderId];
+}
+
+- (void)openApplicationAtPath:(NSString *)path {
+    [MLAppLauncher openApplicationAtPath:path];
+}
+
+- (void)gridViewDidClickBackground:(MLGridView *)gridView {
+    (void)gridView;
+    if (self.openFolderId.length > 0) {
+        [self exitFolderSavingTitle:YES];
+        return;
+    }
+    [self hide];
+}
+
+- (void)gridView:(MLGridView *)gridView
+    iconMenuFlags:(MLOverlayIconMenuFlags *)flags
+ forVisibleIndex:(NSInteger)vis {
+    if (!flags) {
+        return;
+    }
+    NSString *path = flags.appPath.length ? flags.appPath : [gridView appPathAtVisibleIndex:vis];
+    if (path.length == 0 || [gridView isFolderAtVisibleIndex:vis]) {
+        flags.isApp = NO;
+        flags.canPin = NO;
+        flags.folderIds = @[];
+        flags.folderNames = @[];
+        return;
+    }
+    [self fillIconMenuFlags:flags forAppPath:path];
+}
+
+- (void)gridView:(MLGridView *)gridView
+    didSelectIconMenuAction:(MLOverlayIconMenuAction)action
+            atVisibleIndex:(NSInteger)vis
+                  folderId:(NSString *)folderId {
+    NSString *path = [gridView appPathAtVisibleIndex:vis];
+    if (path.length == 0) {
+        return;
+    }
+    if (action == MLOverlayIconMenuActionOpen) {
+        gridView.selectedVisibleIndex = vis;
+        [self gridView:gridView didActivateAppAtPath:path];
+        return;
+    }
+    [self handleIconMenuAction:action forPath:path folderId:folderId];
 }
 
 /**

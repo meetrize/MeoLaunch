@@ -10,5 +10,6 @@
 
 + (NSString *)displayStringFromConfig:(id)config;
 + (NSString *)chipLocatorDisplayStringFromConfig:(id)config;
++ (NSString *)cycleWindowsDisplayStringFromConfig:(id)config;
 
 @end

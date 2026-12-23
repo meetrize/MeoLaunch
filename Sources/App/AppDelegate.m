@@ -20,6 +20,7 @@
 #import "MLIconCache.h"
 #import "MLTaskbarPinStore.h"
 #import "MLTaskbarHideStore.h"
+#import "MLRecentAppsStore.h"
 #import "MLTaskbarCornerIconStore.h"
 #import "MLTaskbarView.h"
 #import "MLAudioActivityMonitor.h"
@@ -54,6 +55,7 @@
 @property (nonatomic, strong) MLPrefsWindow *prefs;
 @property (nonatomic, strong) MLTaskbarPinStore *taskbarPins;
 @property (nonatomic, strong) MLTaskbarHideStore *taskbarHiddenChips;
+@property (nonatomic, strong) MLRecentAppsStore *recentApps;
 @property (nonatomic, strong) MLTaskbarCornerIconStore *taskbarCornerIcons;
 @property (nonatomic, strong) MLRunningAppsMonitor *runningApps;
 @property (nonatomic, strong) MLIconCache *taskbarIcons;
@@ -109,10 +111,18 @@
     self.overlay.pinStore = self.taskbarPins;
     self.taskbarHiddenChips = [[MLTaskbarHideStore alloc] init];
     [self.taskbarHiddenChips loadFromDisk];
+    self.recentApps = [[MLRecentAppsStore alloc] init];
+    [self.recentApps loadFromDisk];
+    [self.recentApps pruneMissingApps];
+    [self.recentApps trimToMaxCount:self.config.overlayRecentAppsMax > 0
+                                        ? self.config.overlayRecentAppsMax
+                                        : 7];
+    self.overlay.recentAppsStore = self.recentApps;
     self.taskbarCornerIcons = [[MLTaskbarCornerIconStore alloc] init];
     [self.taskbarCornerIcons loadFromDisk];
     self.prefs = [[MLPrefsWindow alloc] initWithConfigStore:self.config
-                                                  hideStore:self.taskbarHiddenChips];
+                                                  hideStore:self.taskbarHiddenChips
+                                               recentStore:self.recentApps];
     self.runningApps = [[MLRunningAppsMonitor alloc] init];
     self.taskbarIcons = [[MLIconCache alloc] init];
     self.taskbarIcons.maxEntries = 48;
@@ -781,6 +791,10 @@
     (void)manager;
     if (action == MLHotKeyActionChipLocator) {
         [self.chipLocator toggle];
+        return;
+    }
+    if (action == MLHotKeyActionCycleWindows) {
+        [self.taskbar cycleRunningWindowsOnScreenUnderMouse];
         return;
     }
     NSLog(@"[MeoLaunch] hotkey toggle (%@)", [MLHotKeyDisplay displayStringFromConfig:self.config]);

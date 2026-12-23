@@ -46,6 +46,11 @@
     "key_code": 49,
     "modifiers": ["control", "command"]
   },
+  "hotkey_cycle_windows": {
+    "enabled": true,
+    "key_code": 22,
+    "modifiers": ["command", "shift", "option"]
+  },
   "search": {
     "autofocus": true,
     "pinyin": false
@@ -68,7 +73,9 @@
     "fade_ms": 100,
     "menubar_icon": true,
     "lsuielement": true,
-    "overlay_icon_cache_max": 128
+    "overlay_icon_cache_max": 128,
+    "recent_apps_enabled": true,
+    "recent_apps_max": 7
   },
   "taskbar": {
     "enabled": true,
@@ -104,10 +111,13 @@
 | `hotkey.key_code` | int | Carbon/虚拟键码；49 ≈ Space |
 | `hotkey.modifiers` | string[] | `command` `option` `control` `shift` |
 | `hotkey_chip_locator.*` | — | 快速定位芯片快捷键（默认 ⌃⌘Space）；字段同 `hotkey` |
+| `hotkey_cycle_windows.*` | — | 本屏循环切换已打开窗口（默认 ⌘⇧⌥6）；字段同 `hotkey`；不含钉住未开 / 隐藏芯片 |
 | `paging.wheel_threshold` | number | 滚轮累积阈值 |
 | `scan.roots` | string[] | `~` 展开为 home |
 | `ui.lsuielement` | bool | 不进 Dock（改后需重启生效） |
 | `ui.overlay_icon_cache_max` | int | Overlay 图标 LRU 上限（32–256，默认 128） |
+| `ui.recent_apps_enabled` | bool | Overlay 搜索框下「最近打开」条（默认 true）；关则不展示且不记录 |
+| `ui.recent_apps_max` | int | 最近条最多图标数（5–10，默认 7）；数据在 `recent_apps.json` |
 | `taskbar.enabled` | bool | 是否显示任务栏（默认 true） |
 | `taskbar.hide_system_dock` | bool | 隐藏系统程序坞并抑制边缘唤出（默认 false；⌥⌘D 仍可临时显示） |
 | `taskbar.audio_indicator` | bool | 任务芯片声音指示（默认 true） |

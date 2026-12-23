@@ -18,6 +18,7 @@ enum {
 };
 
 enum {
+    MLChipLocatorPinnedLaunchSectionOrder = 9000,
     MLChipLocatorHiddenSectionOrder = 10000,
 };
 
@@ -25,8 +26,9 @@ enum {
 @property (nonatomic, strong) MLTaskbarItem *item;
 @property (nonatomic, strong) NSNumber *screenID;
 @property (nonatomic, copy) NSString *screenName;
-@property (nonatomic, assign) NSInteger sectionOrder; /* 0 = focus screen; Hidden = 10000 */
-@property (nonatomic, assign) BOOL isHiddenChip;     /* HideChip path — shown under「已隐藏」 */
+@property (nonatomic, assign) NSInteger sectionOrder; /* 0 = focus screen; pinned=9000; hidden=10000 */
+@property (nonatomic, assign) BOOL isPinnedLaunch;   /* PinnedOnly —「快捷启动」 */
+@property (nonatomic, assign) BOOL isHiddenChip;     /* HideChip path —「已隐藏」 */
 @property (nonatomic, assign) NSInteger frozenIndex;  /* stable order while panel open */
 @property (nonatomic, assign) CGFloat matchScore;
 @property (nonatomic, copy) NSString *appName;
@@ -41,8 +43,12 @@ enum {
 @property (nonatomic, strong) NSNumber *focusScreenID;
 @property (nonatomic, copy) NSArray<MLChipLocatorCandidate *> *allCandidates;
 @property (nonatomic, copy) NSArray<MLChipLocatorCandidate *> *filteredCandidates;
-/** Count of non-hidden candidates at the front of filteredCandidates. */
-@property (nonatomic, assign) NSUInteger filteredNormalCount;
+/**
+ * filteredCandidates layout: [windows…][pinned launches…][hidden…]
+ * 「显示全部」只裁 windows；快捷启动 / 已隐藏始终整段显示。
+ */
+@property (nonatomic, assign) NSUInteger filteredWindowCount;
+@property (nonatomic, assign) NSUInteger filteredPinnedCount;
 @property (nonatomic, assign) NSInteger highlightIndex;
 @property (nonatomic, assign) BOOL showingAll;
 @property (nonatomic, strong) id resignObserver;
@@ -306,6 +312,7 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
     [screenOrder addObjectsFromArray:others];
 
     NSMutableArray<MLChipLocatorCandidate *> *all = [NSMutableArray array];
+    NSMutableDictionary<NSString *, MLTaskbarItem *> *pinnedByPath = [NSMutableDictionary dictionary];
     NSInteger section = 0;
     for (NSNumber *sid in screenOrder) {
         NSArray<MLTaskbarItem *> *items = byScreen[sid];
@@ -316,6 +323,16 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
         NSString *name = [self localizedNameForScreenID:sid];
         NSMutableArray<MLChipLocatorCandidate *> *sectionCands = [NSMutableArray array];
         for (MLTaskbarItem *it in items) {
+            /* Pinned-only (not running) →「快捷启动」分组，不混进窗口列表. */
+            if (it.kind == MLTaskbarItemPinnedOnly) {
+                if (it.path.length > 0) {
+                    NSString *key = it.path.stringByStandardizingPath;
+                    if (!pinnedByPath[key]) {
+                        pinnedByPath[key] = it;
+                    }
+                }
+                continue;
+            }
             MLChipLocatorCandidate *c = [[MLChipLocatorCandidate alloc] init];
             c.item = it;
             c.screenID = sid;
@@ -330,6 +347,27 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
         }];
         [all addObjectsFromArray:sectionCands];
         section++;
+    }
+
+    /* Quick-launch: pinned apps with no open window — after windows, before hidden. */
+    if (pinnedByPath.count > 0) {
+        NSMutableArray<MLChipLocatorCandidate *> *pinnedCands = [NSMutableArray array];
+        for (NSString *key in pinnedByPath) {
+            MLTaskbarItem *it = pinnedByPath[key];
+            MLChipLocatorCandidate *c = [[MLChipLocatorCandidate alloc] init];
+            c.item = it;
+            c.screenID = nil;
+            c.screenName = @"";
+            c.sectionOrder = MLChipLocatorPinnedLaunchSectionOrder;
+            c.isPinnedLaunch = YES;
+            c.appName = [self.taskbar displayNameForPath:it.path] ?: @"";
+            [pinnedCands addObject:c];
+        }
+        [pinnedCands sortUsingComparator:^NSComparisonResult(MLChipLocatorCandidate *a,
+                                                             MLChipLocatorCandidate *b) {
+            return [(a.appName ?: @"") localizedCompare:(b.appName ?: @"")];
+        }];
+        [all addObjectsFromArray:pinnedCands];
     }
 
     /* Hidden-from-taskbar but still running — always last section. */
@@ -448,6 +486,11 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
             } else if (c.item.path.length > 0) {
                 key = [NSString stringWithFormat:@"h:%ld:%@", (long)c.item.kind, c.item.path];
             }
+        } else if (c.isPinnedLaunch) {
+            if (c.item.path.length > 0) {
+                key = [NSString stringWithFormat:@"p:%ld:%@", (long)MLTaskbarItemPinnedOnly,
+                                                   c.item.path];
+            }
         } else if (c.item.windowID != 0) {
             key = [NSString stringWithFormat:@"w:%u", (unsigned)c.item.windowID];
         } else if (c.item.path.length > 0) {
@@ -455,7 +498,11 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
         }
         MLTaskbarItem *fresh = key ? live[key] : nil;
         if (!fresh) {
-            continue; /* window closed / unhidden — drop, keep relative order of survivors */
+            continue; /* window closed / unhidden / unpinned — drop */
+        }
+        /* Pinned-only may have become a running window — drop from launch section. */
+        if (c.isPinnedLaunch && fresh.kind != MLTaskbarItemPinnedOnly) {
+            continue;
         }
         c.item = fresh;
         c.appName = [self.taskbar displayNameForPath:fresh.path] ?: c.appName;
@@ -466,13 +513,14 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
 
 - (void)applyFilterRaisingFirst:(BOOL)raiseFirst {
     NSString *query = self.panel.query ?: @"";
-    NSMutableArray<MLChipLocatorCandidate *> *normal = [NSMutableArray array];
+    NSMutableArray<MLChipLocatorCandidate *> *windows = [NSMutableArray array];
+    NSMutableArray<MLChipLocatorCandidate *> *pinned = [NSMutableArray array];
     NSMutableArray<MLChipLocatorCandidate *> *hidden = [NSMutableArray array];
 
-    /* Keep section grouping (decision A); hidden section always last. */
+    /* Window chips keep per-display section grouping; pinned / hidden are separate. */
     NSInteger maxSection = -1;
     for (MLChipLocatorCandidate *c in self.allCandidates) {
-        if (c.isHiddenChip) {
+        if (c.isHiddenChip || c.isPinnedLaunch) {
             continue;
         }
         if (c.sectionOrder > maxSection) {
@@ -482,7 +530,7 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
     for (NSInteger sec = 0; sec <= maxSection; sec++) {
         NSMutableArray<MLChipLocatorCandidate *> *bucket = [NSMutableArray array];
         for (MLChipLocatorCandidate *c in self.allCandidates) {
-            if (c.isHiddenChip || c.sectionOrder != sec) {
+            if (c.isHiddenChip || c.isPinnedLaunch || c.sectionOrder != sec) {
                 continue;
             }
             CGFloat score = MLChipLocatorBestScore(c, query);
@@ -496,8 +544,27 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
                                                         MLChipLocatorCandidate *b) {
             return [self compareCandidate:a to:b query:query];
         }];
-        [normal addObjectsFromArray:bucket];
+        [windows addObjectsFromArray:bucket];
     }
+
+    for (MLChipLocatorCandidate *c in self.allCandidates) {
+        if (!c.isPinnedLaunch) {
+            continue;
+        }
+        CGFloat score = MLChipLocatorBestScore(c, query);
+        if (query.length > 0 && score <= 0) {
+            continue;
+        }
+        c.matchScore = score;
+        [pinned addObject:c];
+    }
+    [pinned sortUsingComparator:^NSComparisonResult(MLChipLocatorCandidate *a,
+                                                    MLChipLocatorCandidate *b) {
+        if (query.length > 0 && a.matchScore != b.matchScore) {
+            return a.matchScore > b.matchScore ? NSOrderedAscending : NSOrderedDescending;
+        }
+        return [(a.appName ?: @"") localizedCompare:(b.appName ?: @"")];
+    }];
 
     for (MLChipLocatorCandidate *c in self.allCandidates) {
         if (!c.isHiddenChip) {
@@ -516,9 +583,11 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
     }];
 
     NSMutableArray<MLChipLocatorCandidate *> *filtered = [NSMutableArray array];
-    [filtered addObjectsFromArray:normal];
+    [filtered addObjectsFromArray:windows];
+    [filtered addObjectsFromArray:pinned];
     [filtered addObjectsFromArray:hidden];
-    self.filteredNormalCount = normal.count;
+    self.filteredWindowCount = windows.count;
+    self.filteredPinnedCount = pinned.count;
     self.filteredCandidates = filtered;
     if (self.highlightIndex >= (NSInteger)filtered.count) {
         self.highlightIndex = filtered.count > 0 ? 0 : -1;
@@ -541,32 +610,44 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
         }
         return hiddenTag;
     }
+    if (c.isPinnedLaunch || it.kind == MLTaskbarItemPinnedOnly) {
+        return [MLStrings t:@"locator.subtitle_launch"];
+    }
     if (it.kind == MLTaskbarItemRunningWindow) {
         return c.appName.length > 0 ? c.appName : @"";
     }
     if (it.kind == MLTaskbarItemRunningNoWindow) {
         return [MLStrings t:@"locator.subtitle_running"];
     }
-    if (it.kind == MLTaskbarItemPinnedOnly) {
-        return [MLStrings t:@"locator.subtitle_pinned"];
-    }
     return c.appName ?: @"";
 }
 
 /** Candidate indices currently shown in the panel (for ↑↓). */
 - (NSArray<NSNumber *> *)visibleCandidateIndices {
-    NSUInteger normalCount = self.filteredNormalCount;
+    NSUInteger windowCount = self.filteredWindowCount;
+    NSUInteger pinnedCount = self.filteredPinnedCount;
     NSUInteger total = self.filteredCandidates.count;
-    NSUInteger hiddenCount = (total > normalCount) ? (total - normalCount) : 0;
-    NSUInteger visibleNormal =
-        self.showingAll ? normalCount
-                        : MIN(normalCount, (NSUInteger)MLChipLocatorDefaultVisibleRows);
+    NSUInteger afterWindows = windowCount + pinnedCount;
+    if (afterWindows > total) {
+        afterWindows = total;
+        if (windowCount > afterWindows) {
+            windowCount = afterWindows;
+        }
+        pinnedCount = afterWindows - windowCount;
+    }
+    NSUInteger hiddenCount = total - afterWindows;
+    NSUInteger visibleWindows =
+        self.showingAll ? windowCount
+                        : MIN(windowCount, (NSUInteger)MLChipLocatorDefaultVisibleRows);
     NSMutableArray<NSNumber *> *idxs = [NSMutableArray array];
-    for (NSUInteger i = 0; i < visibleNormal; i++) {
+    for (NSUInteger i = 0; i < visibleWindows; i++) {
         [idxs addObject:@(i)];
     }
+    for (NSUInteger i = 0; i < pinnedCount; i++) {
+        [idxs addObject:@(windowCount + i)];
+    }
     for (NSUInteger i = 0; i < hiddenCount; i++) {
-        [idxs addObject:@(normalCount + i)];
+        [idxs addObject:@(afterWindows + i)];
     }
     return idxs;
 }
@@ -603,14 +684,32 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
     }
 }
 
+- (void)appendCandidateRow:(MLChipLocatorCandidate *)c
+                   atIndex:(NSUInteger)idx
+                   toRows:(NSMutableArray<MLChipLocatorRow *> *)rows {
+    MLChipLocatorRow *row = [[MLChipLocatorRow alloc] init];
+    row.candidateIndex = (NSInteger)idx;
+    row.title = c.item.title.length > 0 ? c.item.title : c.appName;
+    row.subtitle = [self subtitleForCandidate:c];
+    row.iconPath = c.item.path;
+    row.busy = c.item.busy;
+    [self applyCloseActionToRow:row fromCandidate:c];
+    [rows addObject:row];
+}
+
 - (void)rebuildPanelRows {
     NSArray<MLChipLocatorCandidate *> *filtered = self.filteredCandidates ?: @[];
     NSMutableArray<MLChipLocatorRow *> *rows = [NSMutableArray array];
-    NSUInteger normalCount = self.filteredNormalCount;
-    if (normalCount > filtered.count) {
-        normalCount = filtered.count;
+    NSUInteger windowCount = self.filteredWindowCount;
+    NSUInteger pinnedCount = self.filteredPinnedCount;
+    if (windowCount > filtered.count) {
+        windowCount = filtered.count;
     }
-    NSUInteger hiddenCount = filtered.count - normalCount;
+    if (windowCount + pinnedCount > filtered.count) {
+        pinnedCount = filtered.count - windowCount;
+    }
+    NSUInteger afterWindows = windowCount + pinnedCount;
+    NSUInteger hiddenCount = filtered.count - afterWindows;
 
     if (filtered.count == 0) {
         MLChipLocatorRow *empty = [[MLChipLocatorRow alloc] init];
@@ -627,16 +726,16 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
         return;
     }
 
-    /* 「显示全部」只裁正常列表；已隐藏区始终全部挂在下方. */
-    NSUInteger visibleNormal =
-        self.showingAll ? normalCount
-                        : MIN(normalCount, (NSUInteger)MLChipLocatorDefaultVisibleRows);
+    /* 「显示全部」只裁窗口列表；快捷启动 / 已隐藏始终整段显示. */
+    NSUInteger visibleWindows =
+        self.showingAll ? windowCount
+                        : MIN(windowCount, (NSUInteger)MLChipLocatorDefaultVisibleRows);
     NSInteger lastSection = -1;
     BOOL multiScreen = NO;
-    for (NSUInteger i = 0; i < normalCount; i++) {
+    for (NSUInteger i = 0; i < windowCount; i++) {
         MLChipLocatorCandidate *c = filtered[i];
         if (c.screenID) {
-            for (NSUInteger j = i + 1; j < normalCount; j++) {
+            for (NSUInteger j = i + 1; j < windowCount; j++) {
                 MLChipLocatorCandidate *o = filtered[j];
                 if (o.screenID && ![o.screenID isEqualToNumber:c.screenID]) {
                     multiScreen = YES;
@@ -650,7 +749,7 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
         multiScreen = YES;
     }
 
-    for (NSUInteger i = 0; i < visibleNormal; i++) {
+    for (NSUInteger i = 0; i < visibleWindows; i++) {
         MLChipLocatorCandidate *c = filtered[i];
         if (multiScreen && c.sectionOrder != lastSection) {
             MLChipLocatorRow *hdr = [[MLChipLocatorRow alloc] init];
@@ -663,28 +762,33 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
             [rows addObject:hdr];
             lastSection = c.sectionOrder;
         }
-        MLChipLocatorRow *row = [[MLChipLocatorRow alloc] init];
-        row.candidateIndex = (NSInteger)i;
-        row.title = c.item.title.length > 0 ? c.item.title : c.appName;
-        row.subtitle = [self subtitleForCandidate:c];
-        row.iconPath = c.item.path;
-        row.busy = c.item.busy;
-        [self applyCloseActionToRow:row fromCandidate:c];
-        [rows addObject:row];
+        [self appendCandidateRow:c atIndex:i toRows:rows];
     }
 
-    if (!self.showingAll && normalCount > (NSUInteger)MLChipLocatorDefaultVisibleRows) {
+    if (!self.showingAll && windowCount > (NSUInteger)MLChipLocatorDefaultVisibleRows) {
         MLChipLocatorRow *footer = [[MLChipLocatorRow alloc] init];
         footer.isShowAllFooter = YES;
         footer.candidateIndex = -1;
         footer.remainingHiddenCount =
-            normalCount - (NSUInteger)MLChipLocatorDefaultVisibleRows;
+            windowCount - (NSUInteger)MLChipLocatorDefaultVisibleRows;
         [rows addObject:footer];
-    } else if (self.showingAll && normalCount > (NSUInteger)MLChipLocatorDefaultVisibleRows) {
+    } else if (self.showingAll && windowCount > (NSUInteger)MLChipLocatorDefaultVisibleRows) {
         MLChipLocatorRow *footer = [[MLChipLocatorRow alloc] init];
         footer.isShowAllFooter = YES;
         footer.candidateIndex = -1;
         [rows addObject:footer];
+    }
+
+    if (pinnedCount > 0) {
+        MLChipLocatorRow *hdr = [[MLChipLocatorRow alloc] init];
+        hdr.isSectionHeader = YES;
+        hdr.candidateIndex = -1;
+        hdr.headerTitle = [MLStrings t:@"locator.section_pinned_launch"];
+        [rows addObject:hdr];
+        for (NSUInteger i = 0; i < pinnedCount; i++) {
+            NSUInteger idx = windowCount + i;
+            [self appendCandidateRow:filtered[idx] atIndex:idx toRows:rows];
+        }
     }
 
     if (hiddenCount > 0) {
@@ -694,16 +798,8 @@ static CGFloat MLChipLocatorBestScore(MLChipLocatorCandidate *c, NSString *query
         hdr.headerTitle = [MLStrings t:@"locator.section_hidden"];
         [rows addObject:hdr];
         for (NSUInteger i = 0; i < hiddenCount; i++) {
-            NSUInteger idx = normalCount + i;
-            MLChipLocatorCandidate *c = filtered[idx];
-            MLChipLocatorRow *row = [[MLChipLocatorRow alloc] init];
-            row.candidateIndex = (NSInteger)idx;
-            row.title = c.item.title.length > 0 ? c.item.title : c.appName;
-            row.subtitle = [self subtitleForCandidate:c];
-            row.iconPath = c.item.path;
-            row.busy = c.item.busy;
-            [self applyCloseActionToRow:row fromCandidate:c];
-            [rows addObject:row];
+            NSUInteger idx = afterWindows + i;
+            [self appendCandidateRow:filtered[idx] atIndex:idx toRows:rows];
         }
     }
 

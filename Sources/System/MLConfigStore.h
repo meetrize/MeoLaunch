@@ -48,6 +48,14 @@ FOUNDATION_EXPORT NSNotificationName const MLConfigStoreScanRootsDidChangeNotifi
 @property (nonatomic, assign, readonly) BOOL chipLocatorHotkeyControl;
 @property (nonatomic, assign, readonly) BOOL chipLocatorHotkeyShift;
 
+/** Cycle open windows on the screen under the mouse; default ⌘⇧⌥6. */
+@property (nonatomic, assign, readonly) BOOL cycleWindowsHotkeyEnabled;
+@property (nonatomic, assign, readonly) NSInteger cycleWindowsHotkeyKeyCode;
+@property (nonatomic, assign, readonly) BOOL cycleWindowsHotkeyOption;
+@property (nonatomic, assign, readonly) BOOL cycleWindowsHotkeyCommand;
+@property (nonatomic, assign, readonly) BOOL cycleWindowsHotkeyControl;
+@property (nonatomic, assign, readonly) BOOL cycleWindowsHotkeyShift;
+
 @property (nonatomic, assign, readonly) CGFloat wheelThreshold;
 @property (nonatomic, assign, readonly) NSInteger fadeMs;
 @property (nonatomic, assign, readonly) CGFloat overlayOpacity; /* 0…1 scrim alpha, default 0.55 */
@@ -85,6 +93,11 @@ FOUNDATION_EXPORT NSNotificationName const MLConfigStoreScanRootsDidChangeNotifi
 @property (nonatomic, assign, readonly) NSTimeInterval taskbarWindowPollSeconds; /* default 1.0 */
 @property (nonatomic, assign, readonly) NSUInteger overlayIconCacheMax; /* default 128 */
 
+/** Overlay strip: recently opened apps (from Overlay launches only). Default YES. */
+@property (nonatomic, assign, readonly) BOOL overlayRecentAppsEnabled;
+/** Max icons in the recent strip (5…10). Default 7. */
+@property (nonatomic, assign, readonly) NSUInteger overlayRecentAppsMax;
+
 /** Menu bar free-memory % (doc/13). */
 @property (nonatomic, assign, readonly) BOOL memoryFreeEnabled; /* default NO */
 @property (nonatomic, assign, readonly) NSTimeInterval memoryFreeIntervalSeconds; /* default 2.0 */
@@ -118,6 +131,12 @@ FOUNDATION_EXPORT NSNotificationName const MLConfigStoreScanRootsDidChangeNotifi
                                command:(BOOL)command
                                control:(BOOL)control
                                  shift:(BOOL)shift;
+- (void)updateCycleWindowsHotkeyEnabled:(BOOL)enabled
+                                keyCode:(NSInteger)keyCode
+                                 option:(BOOL)option
+                                command:(BOOL)command
+                                control:(BOOL)control
+                                  shift:(BOOL)shift;
 - (void)updateLanguage:(MLLanguage)language;
 
 /** Resolve preferred overlay screen; falls back to main / first if fixed ID missing. */
@@ -133,6 +152,8 @@ FOUNDATION_EXPORT NSNotificationName const MLConfigStoreScanRootsDidChangeNotifi
 - (void)updateTaskbarShowDesktopButtonEnabled:(BOOL)enabled;
 - (void)updateTaskbarWindowPollSeconds:(NSTimeInterval)seconds;
 - (void)updateOverlayIconCacheMax:(NSUInteger)maxEntries;
+- (void)updateOverlayRecentAppsEnabled:(BOOL)enabled;
+- (void)updateOverlayRecentAppsMax:(NSUInteger)maxCount;
 - (void)updateMemoryFreeEnabled:(BOOL)enabled;
 - (void)updateMemoryFreeIntervalSeconds:(NSTimeInterval)seconds;
 

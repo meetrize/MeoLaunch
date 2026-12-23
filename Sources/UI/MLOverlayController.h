@@ -5,6 +5,7 @@
 @class MLConfigStore;
 @class MLLayoutStore;
 @class MLTaskbarPinStore;
+@class MLRecentAppsStore;
 @class MLOverlayController;
 
 @protocol MLOverlayControllerDelegate <NSObject>
@@ -21,6 +22,8 @@
 @property (nonatomic, weak) id<MLOverlayControllerDelegate> delegate;
 /** Shared with taskbar; used by overlay icon context menu pin toggle. */
 @property (nonatomic, weak) MLTaskbarPinStore *pinStore;
+/** Overlay-only recently opened apps (independent strip under search). */
+@property (nonatomic, weak) MLRecentAppsStore *recentAppsStore;
 
 - (instancetype)initWithConfigStore:(MLConfigStore *)config
                         layoutStore:(MLLayoutStore *)layoutStore;

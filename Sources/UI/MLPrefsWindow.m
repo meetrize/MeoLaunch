@@ -9,6 +9,7 @@
 #import "MLHotKeyDisplay.h"
 #import "MLStrings.h"
 #import "MLTaskbarHideStore.h"
+#import "MLRecentAppsStore.h"
 
 #import <Carbon/Carbon.h>
 
@@ -24,6 +25,7 @@
 @interface MLPrefsWindow () <NSTextFieldDelegate, NSTableViewDataSource, NSTableViewDelegate>
 @property (nonatomic, weak) MLConfigStore *config;
 @property (nonatomic, weak) MLTaskbarHideStore *hideStore;
+@property (nonatomic, weak) MLRecentAppsStore *recentStore;
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic, strong) NSTabView *tabView;
 @property (nonatomic, strong) NSView *bottomBar;
@@ -47,6 +49,10 @@
 @property (nonatomic, strong) NSTextField *opacityLabel;
 @property (nonatomic, strong) NSSlider *opacitySlider;
 @property (nonatomic, strong) NSTextField *opacityValueLabel;
+@property (nonatomic, strong) NSButton *recentAppsEnabled;
+@property (nonatomic, strong) NSTextField *recentAppsMaxLabel;
+@property (nonatomic, strong) NSPopUpButton *recentAppsMaxPopup;
+@property (nonatomic, strong) NSButton *clearRecentAppsBtn;
 @property (nonatomic, strong) NSTextField *overlayScreenLabel;
 @property (nonatomic, strong) NSPopUpButton *overlayScreenPopup;
 @property (nonatomic, strong) NSButton *launchAtLoginCheckbox;
@@ -61,6 +67,9 @@
 @property (nonatomic, strong) NSButton *chipLocatorHotkeyEnabled;
 @property (nonatomic, strong) NSTextField *chipLocatorHotkeyLabel;
 @property (nonatomic, strong) MLHotKeyRecorder *chipLocatorHotkeyRecorder;
+@property (nonatomic, strong) NSButton *cycleWindowsHotkeyEnabled;
+@property (nonatomic, strong) NSTextField *cycleWindowsHotkeyLabel;
+@property (nonatomic, strong) MLHotKeyRecorder *cycleWindowsHotkeyRecorder;
 @property (nonatomic, strong) NSButton *taskbarEnabled;
 @property (nonatomic, strong) NSButton *taskbarAudioIndicator;
 @property (nonatomic, strong) NSButton *taskbarAIActivityIndicator;
@@ -113,11 +122,13 @@ static const CGFloat kPrefsLabelW = 128;
 static const CGFloat kPrefsValueW = 48;
 
 - (instancetype)initWithConfigStore:(MLConfigStore *)config
-                          hideStore:(MLTaskbarHideStore *)hideStore {
+                          hideStore:(MLTaskbarHideStore *)hideStore
+                        recentStore:(MLRecentAppsStore *)recentStore {
     self = [super init];
     if (self) {
         _config = config;
         _hideStore = hideStore;
+        _recentStore = recentStore;
         _extraRootsCache = @[];
         _hiddenChipsCache = @[];
         [[NSNotificationCenter defaultCenter] addObserver:self
@@ -453,7 +464,36 @@ static const CGFloat kPrefsValueW = 48;
               slider:self.opacitySlider
                value:self.opacityValueLabel
               inRect:right];
-    y += 40;
+    y += 36;
+
+    self.recentAppsEnabled = [NSButton checkboxWithTitle:@""
+                                                  target:self
+                                                  action:@selector(prefsChanged:)];
+    self.recentAppsEnabled.frame = NSMakeRect(kPrefsPad, y, kPrefsContentW - kPrefsPad * 2, 24);
+    [c addSubview:self.recentAppsEnabled];
+    y += 28;
+
+    [self splitColumnsAtY:y height:28 left:&left right:&right];
+    self.recentAppsMaxLabel = [self makeLabel:@"" frame:NSZeroRect];
+    [c addSubview:self.recentAppsMaxLabel];
+    self.recentAppsMaxPopup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [self.recentAppsMaxPopup removeAllItems];
+    for (NSNumber *n in @[ @5, @6, @7, @8, @9, @10 ]) {
+        [self.recentAppsMaxPopup addItemWithTitle:n.stringValue];
+        self.recentAppsMaxPopup.lastItem.tag = n.integerValue;
+    }
+    self.recentAppsMaxPopup.target = self;
+    self.recentAppsMaxPopup.action = @selector(prefsChanged:);
+    [c addSubview:self.recentAppsMaxPopup];
+    [self placeLabel:self.recentAppsMaxLabel control:self.recentAppsMaxPopup inRect:left];
+
+    self.clearRecentAppsBtn = [NSButton buttonWithTitle:@""
+                                                 target:self
+                                                 action:@selector(clearRecentApps:)];
+    self.clearRecentAppsBtn.bezelStyle = NSBezelStyleRounded;
+    self.clearRecentAppsBtn.frame = NSMakeRect(NSMinX(right), y, 160, 26);
+    [c addSubview:self.clearRecentAppsBtn];
+    y += 36;
 
     self.scanTitle = [self makeSectionTitle:@"" atY:&y inView:c];
     self.scanHint = [self makeLabel:@"" frame:NSMakeRect(kPrefsPad, y, kPrefsContentW - kPrefsPad * 2, 28)];
@@ -583,6 +623,22 @@ static const CGFloat kPrefsValueW = 48;
         [weakSelf hotkeyRecorderChanged];
     };
     [c addSubview:self.chipLocatorHotkeyRecorder];
+    y += 36;
+
+    self.cycleWindowsHotkeyEnabled = [NSButton checkboxWithTitle:@""
+                                                          target:self
+                                                          action:@selector(prefsChanged:)];
+    self.cycleWindowsHotkeyEnabled.frame = NSMakeRect(kPrefsPad, y, checkW, 28);
+    [c addSubview:self.cycleWindowsHotkeyEnabled];
+    self.cycleWindowsHotkeyLabel = [self makeLabel:@"" frame:NSZeroRect];
+    self.cycleWindowsHotkeyLabel.hidden = YES;
+    [c addSubview:self.cycleWindowsHotkeyLabel];
+    self.cycleWindowsHotkeyRecorder =
+        [[MLHotKeyRecorder alloc] initWithFrame:NSMakeRect(kPrefsPad + checkW + 12, y, recorderW, 26)];
+    self.cycleWindowsHotkeyRecorder.onChange = ^{
+        [weakSelf hotkeyRecorderChanged];
+    };
+    [c addSubview:self.cycleWindowsHotkeyRecorder];
     y += 36;
     return y;
 }
@@ -784,6 +840,9 @@ static const CGFloat kPrefsValueW = 48;
     self.rowsLabel.stringValue = [MLStrings t:@"prefs.grid_rows"];
     self.iconSizeLabel.stringValue = [MLStrings t:@"prefs.icon_size"];
     self.opacityLabel.stringValue = [MLStrings t:@"prefs.overlay_opacity"];
+    self.recentAppsEnabled.title = [MLStrings t:@"prefs.recent_apps_enabled"];
+    self.recentAppsMaxLabel.stringValue = [MLStrings t:@"prefs.recent_apps_max"];
+    self.clearRecentAppsBtn.title = [MLStrings t:@"prefs.recent_apps_clear"];
     self.overlayScreenLabel.stringValue = [MLStrings t:@"prefs.overlay_screen"];
     [self rebuildOverlayScreenPopupPreservingSelection:YES];
     self.launchAtLoginCheckbox.title = [MLStrings t:@"prefs.launch_at_login"];
@@ -808,6 +867,8 @@ static const CGFloat kPrefsValueW = 48;
     self.hotkeyLabel.stringValue = [MLStrings t:@"prefs.hotkey_shortcut"];
     self.chipLocatorHotkeyEnabled.title = [MLStrings t:@"prefs.chip_locator_hotkey_enabled"];
     self.chipLocatorHotkeyLabel.stringValue = [MLStrings t:@"prefs.chip_locator_hotkey_shortcut"];
+    self.cycleWindowsHotkeyEnabled.title = [MLStrings t:@"prefs.cycle_windows_hotkey_enabled"];
+    self.cycleWindowsHotkeyLabel.stringValue = [MLStrings t:@"prefs.cycle_windows_hotkey_shortcut"];
     self.taskbarEnabled.title = [MLStrings t:@"prefs.taskbar_enabled"];
     self.taskbarAudioIndicator.title = [MLStrings t:@"prefs.taskbar_audio_indicator"];
     self.taskbarAIActivityIndicator.title = [MLStrings t:@"prefs.taskbar_ai_activity"];
@@ -884,7 +945,9 @@ static const CGFloat kPrefsValueW = 48;
 
 - (void)done:(id)sender {
     (void)sender;
-    if (self.hotkeyRecorder.isRecording || self.chipLocatorHotkeyRecorder.isRecording) {
+    if (self.hotkeyRecorder.isRecording ||
+        self.chipLocatorHotkeyRecorder.isRecording ||
+        self.cycleWindowsHotkeyRecorder.isRecording) {
         return;
     }
     [self.window performClose:nil];
@@ -933,6 +996,12 @@ static const CGFloat kPrefsValueW = 48;
                                         option:NO
                                        control:YES
                                          shift:NO];
+    self.cycleWindowsHotkeyEnabled.state = NSControlStateValueOn;
+    [self.cycleWindowsHotkeyRecorder setKeyCode:kVK_ANSI_6
+                                        command:YES
+                                         option:YES
+                                        control:NO
+                                          shift:YES];
     self.taskbarEnabled.state = NSControlStateValueOn;
     self.taskbarAudioIndicator.state = NSControlStateValueOn;
     self.taskbarAIActivityIndicator.state = NSControlStateValueOn;
@@ -944,9 +1013,16 @@ static const CGFloat kPrefsValueW = 48;
     [self updatePollValueLabel];
     self.iconCacheSlider.doubleValue = 128;
     self.iconCacheValueLabel.stringValue = @"128";
+    self.recentAppsEnabled.state = NSControlStateValueOn;
+    [self.recentAppsMaxPopup selectItemWithTag:7];
     [self updateDependentControlsEnabled];
     self.suppressApply = NO;
     [self applyLive];
+}
+
+- (void)clearRecentApps:(id)sender {
+    (void)sender;
+    [self.recentStore clearAll];
 }
 
 - (void)updateDependentControlsEnabled {
@@ -961,6 +1037,15 @@ static const CGFloat kPrefsValueW = 48;
 
     BOOL locOn = (self.chipLocatorHotkeyEnabled.state == NSControlStateValueOn);
     self.chipLocatorHotkeyRecorder.enabled = locOn;
+
+    BOOL cycleOn = (self.cycleWindowsHotkeyEnabled.state == NSControlStateValueOn);
+    self.cycleWindowsHotkeyRecorder.enabled = cycleOn;
+
+    BOOL recentOn = (self.recentAppsEnabled.state == NSControlStateValueOn);
+    self.recentAppsMaxPopup.enabled = recentOn;
+    self.recentAppsMaxLabel.textColor =
+        recentOn ? [NSColor labelColor] : [NSColor disabledControlTextColor];
+    self.clearRecentAppsBtn.enabled = recentOn && (self.recentStore != nil);
 
     BOOL locCornerOn = (self.chipLocatorHotCorner.state == NSControlStateValueOn);
     self.chipLocatorCornerPopup.enabled = locCornerOn;
@@ -1409,6 +1494,12 @@ static const CGFloat kPrefsValueW = 48;
     self.opacitySlider.doubleValue = self.config.overlayOpacity * 100.0;
     self.opacityValueLabel.stringValue =
         [NSString stringWithFormat:@"%.0f%%", self.opacitySlider.doubleValue];
+    self.recentAppsEnabled.state =
+        self.config.overlayRecentAppsEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    NSInteger recentMax = (NSInteger)self.config.overlayRecentAppsMax;
+    if (recentMax < 5) recentMax = 5;
+    if (recentMax > 10) recentMax = 10;
+    [self.recentAppsMaxPopup selectItemWithTag:recentMax];
     [self rebuildOverlayScreenPopupPreservingSelection:NO];
     self.launchAtLoginCheckbox.state =
         [MLLaunchAtLogin isEnabled] ? NSControlStateValueOn : NSControlStateValueOff;
@@ -1428,6 +1519,13 @@ static const CGFloat kPrefsValueW = 48;
                                         option:self.config.chipLocatorHotkeyOption
                                        control:self.config.chipLocatorHotkeyControl
                                          shift:self.config.chipLocatorHotkeyShift];
+    self.cycleWindowsHotkeyEnabled.state =
+        self.config.cycleWindowsHotkeyEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    [self.cycleWindowsHotkeyRecorder setKeyCode:self.config.cycleWindowsHotkeyKeyCode
+                                        command:self.config.cycleWindowsHotkeyCommand
+                                         option:self.config.cycleWindowsHotkeyOption
+                                        control:self.config.cycleWindowsHotkeyControl
+                                          shift:self.config.cycleWindowsHotkeyShift];
     self.taskbarEnabled.state = self.config.taskbarEnabled ? NSControlStateValueOn : NSControlStateValueOff;
     self.taskbarAudioIndicator.state =
         self.config.taskbarAudioIndicatorEnabled ? NSControlStateValueOn : NSControlStateValueOff;
@@ -1469,6 +1567,14 @@ static const CGFloat kPrefsValueW = 48;
     [self.config updateGridCols:cols rows:rows];
     [self.config updateGridIconSize:[self iconSizeFromSlider]];
     [self.config updateOverlayOpacity:self.opacitySlider.doubleValue / 100.0];
+    [self.config updateOverlayRecentAppsEnabled:(self.recentAppsEnabled.state == NSControlStateValueOn)];
+    NSInteger recentMax = self.recentAppsMaxPopup.selectedItem.tag;
+    if (recentMax < 5) recentMax = 5;
+    if (recentMax > 10) recentMax = 10;
+    [self.config updateOverlayRecentAppsMax:(NSUInteger)recentMax];
+    if (self.recentStore) {
+        [self.recentStore trimToMaxCount:(NSUInteger)recentMax];
+    }
 
     CGFloat size = self.sizeField.doubleValue;
     [self.config updateHotCornerEnabled:(self.hotCornerEnabled.state == NSControlStateValueOn)
@@ -1489,6 +1595,13 @@ static const CGFloat kPrefsValueW = 48;
                                         command:self.chipLocatorHotkeyRecorder.capturedCommand
                                         control:self.chipLocatorHotkeyRecorder.capturedControl
                                           shift:self.chipLocatorHotkeyRecorder.capturedShift];
+
+    [self.config updateCycleWindowsHotkeyEnabled:(self.cycleWindowsHotkeyEnabled.state == NSControlStateValueOn)
+                                         keyCode:self.cycleWindowsHotkeyRecorder.capturedKeyCode
+                                          option:self.cycleWindowsHotkeyRecorder.capturedOption
+                                         command:self.cycleWindowsHotkeyRecorder.capturedCommand
+                                         control:self.cycleWindowsHotkeyRecorder.capturedControl
+                                           shift:self.cycleWindowsHotkeyRecorder.capturedShift];
 
     [self.config updateTaskbarEnabled:(self.taskbarEnabled.state == NSControlStateValueOn)];
     if (!self.taskbarAudioIndicator.hidden) {

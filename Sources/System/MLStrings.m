@@ -357,9 +357,25 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *sTable;
             @"en" : @"Unmute App",
             @"zh" : @"取消静音",
         },
+        @"overlay.recent.title" : @{
+            @"en" : @"Recent",
+            @"zh" : @"最近",
+        },
         @"overlay.menu.open" : @{
             @"en" : @"Open",
             @"zh" : @"打开",
+        },
+        @"prefs.recent_apps_enabled" : @{
+            @"en" : @"Show recently opened apps under search",
+            @"zh" : @"在搜索框下方显示最近打开的应用",
+        },
+        @"prefs.recent_apps_max" : @{
+            @"en" : @"Recent count",
+            @"zh" : @"最近数量",
+        },
+        @"prefs.recent_apps_clear" : @{
+            @"en" : @"Clear recent",
+            @"zh" : @"清除最近",
         },
         @"overlay.menu.reveal_in_finder" : @{
             @"en" : @"Show in Finder",
@@ -561,6 +577,14 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *sTable;
             @"en" : @"Locate shortcut",
             @"zh" : @"定位快捷键",
         },
+        @"prefs.cycle_windows_hotkey_enabled" : @{
+            @"en" : @"Cycle open windows on this screen",
+            @"zh" : @"循环切换本屏已打开窗口",
+        },
+        @"prefs.cycle_windows_hotkey_shortcut" : @{
+            @"en" : @"Cycle shortcut",
+            @"zh" : @"切换快捷键",
+        },
         @"locator.close" : @{
             @"en" : @"Close",
             @"zh" : @"关闭",
@@ -593,6 +617,10 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *sTable;
             @"en" : @"Display · %@",
             @"zh" : @"显示器 · %@",
         },
+        @"locator.section_pinned_launch" : @{
+            @"en" : @"Quick Launch",
+            @"zh" : @"快捷启动",
+        },
         @"locator.section_hidden" : @{
             @"en" : @"Hidden",
             @"zh" : @"已隐藏",
@@ -604,6 +632,10 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *sTable;
         @"locator.subtitle_pinned" : @{
             @"en" : @"Pinned",
             @"zh" : @"钉住",
+        },
+        @"locator.subtitle_launch" : @{
+            @"en" : @"Click to launch",
+            @"zh" : @"点击启动",
         },
         @"locator.subtitle_hidden" : @{
             @"en" : @"Hidden from taskbar",

@@ -28,6 +28,13 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
 @property (nonatomic, assign, readwrite) BOOL chipLocatorHotkeyCommand;
 @property (nonatomic, assign, readwrite) BOOL chipLocatorHotkeyControl;
 @property (nonatomic, assign, readwrite) BOOL chipLocatorHotkeyShift;
+
+@property (nonatomic, assign, readwrite) BOOL cycleWindowsHotkeyEnabled;
+@property (nonatomic, assign, readwrite) NSInteger cycleWindowsHotkeyKeyCode;
+@property (nonatomic, assign, readwrite) BOOL cycleWindowsHotkeyOption;
+@property (nonatomic, assign, readwrite) BOOL cycleWindowsHotkeyCommand;
+@property (nonatomic, assign, readwrite) BOOL cycleWindowsHotkeyControl;
+@property (nonatomic, assign, readwrite) BOOL cycleWindowsHotkeyShift;
 @property (nonatomic, assign, readwrite) CGFloat wheelThreshold;
 @property (nonatomic, assign, readwrite) NSInteger fadeMs;
 @property (nonatomic, assign, readwrite) CGFloat overlayOpacity;
@@ -47,6 +54,8 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
 @property (nonatomic, assign, readwrite) BOOL taskbarShowDesktopButtonEnabled;
 @property (nonatomic, assign, readwrite) NSTimeInterval taskbarWindowPollSeconds;
 @property (nonatomic, assign, readwrite) NSUInteger overlayIconCacheMax;
+@property (nonatomic, assign, readwrite) BOOL overlayRecentAppsEnabled;
+@property (nonatomic, assign, readwrite) NSUInteger overlayRecentAppsMax;
 @property (nonatomic, assign, readwrite) BOOL memoryFreeEnabled;
 @property (nonatomic, assign, readwrite) NSTimeInterval memoryFreeIntervalSeconds;
 @property (nonatomic, strong) MLDebouncedSave *saveDebouncer;
@@ -223,6 +232,13 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
     self.chipLocatorHotkeyControl = YES;
     self.chipLocatorHotkeyShift = NO;
 
+    self.cycleWindowsHotkeyEnabled = YES;
+    self.cycleWindowsHotkeyKeyCode = kVK_ANSI_6;
+    self.cycleWindowsHotkeyOption = YES;
+    self.cycleWindowsHotkeyCommand = YES;
+    self.cycleWindowsHotkeyControl = NO;
+    self.cycleWindowsHotkeyShift = YES;
+
     self.wheelThreshold = 0.15;
     self.fadeMs = 100;
     self.overlayOpacity = 0.55;
@@ -243,6 +259,8 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
     self.taskbarShowDesktopButtonEnabled = YES;
     self.taskbarWindowPollSeconds = 1.0;
     self.overlayIconCacheMax = 128;
+    self.overlayRecentAppsEnabled = YES;
+    self.overlayRecentAppsMax = 7;
     self.memoryFreeEnabled = NO;
     self.memoryFreeIntervalSeconds = 2.0;
 }
@@ -351,6 +369,19 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
         }
     }
 
+    NSDictionary *hkCycle = root[@"hotkey_cycle_windows"];
+    if ([hkCycle isKindOfClass:[NSDictionary class]]) {
+        if (hkCycle[@"enabled"]) self.cycleWindowsHotkeyEnabled = [hkCycle[@"enabled"] boolValue];
+        if (hkCycle[@"key_code"]) self.cycleWindowsHotkeyKeyCode = [hkCycle[@"key_code"] integerValue];
+        NSArray *modsCycle = hkCycle[@"modifiers"];
+        if ([modsCycle isKindOfClass:[NSArray class]]) {
+            self.cycleWindowsHotkeyOption = [modsCycle containsObject:@"option"];
+            self.cycleWindowsHotkeyCommand = [modsCycle containsObject:@"command"];
+            self.cycleWindowsHotkeyControl = [modsCycle containsObject:@"control"];
+            self.cycleWindowsHotkeyShift = [modsCycle containsObject:@"shift"];
+        }
+    }
+
     NSDictionary *paging = root[@"paging"];
     if ([paging isKindOfClass:[NSDictionary class]] && paging[@"wheel_threshold"]) {
         CGFloat thr = [paging[@"wheel_threshold"] doubleValue];
@@ -389,6 +420,15 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
             if (n < 32) n = 32;
             if (n > 256) n = 256;
             self.overlayIconCacheMax = (NSUInteger)n;
+        }
+        if (ui[@"recent_apps_enabled"]) {
+            self.overlayRecentAppsEnabled = [ui[@"recent_apps_enabled"] boolValue];
+        }
+        if (ui[@"recent_apps_max"]) {
+            NSInteger n = [ui[@"recent_apps_max"] integerValue];
+            if (n < 5) n = 5;
+            if (n > 10) n = 10;
+            self.overlayRecentAppsMax = (NSUInteger)n;
         }
         if (ui[@"overlay_screen_mode"]) {
             self.overlayScreenMode =
@@ -484,6 +524,12 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
     if (self.chipLocatorHotkeyControl) [modsLoc addObject:@"control"];
     if (self.chipLocatorHotkeyShift) [modsLoc addObject:@"shift"];
 
+    NSMutableArray *modsCycle = [NSMutableArray array];
+    if (self.cycleWindowsHotkeyCommand) [modsCycle addObject:@"command"];
+    if (self.cycleWindowsHotkeyOption) [modsCycle addObject:@"option"];
+    if (self.cycleWindowsHotkeyControl) [modsCycle addObject:@"control"];
+    if (self.cycleWindowsHotkeyShift) [modsCycle addObject:@"shift"];
+
     MLGridConfig g = self.gridConfig;
     NSArray *roots = self.scanRoots.count ? self.scanRoots : [[self class] builtInScanRoots];
     return @{
@@ -513,6 +559,11 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
             @"key_code" : @(self.chipLocatorHotkeyKeyCode),
             @"modifiers" : modsLoc,
         },
+        @"hotkey_cycle_windows" : @{
+            @"enabled" : @(self.cycleWindowsHotkeyEnabled),
+            @"key_code" : @(self.cycleWindowsHotkeyKeyCode),
+            @"modifiers" : modsCycle,
+        },
         @"search" : @{
             @"autofocus" : @YES,
             @"pinyin" : @NO,
@@ -532,6 +583,8 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
             @"overlay_opacity" : @(self.overlayOpacity),
             @"language" : [MLStrings codeForLanguage:self.language],
             @"overlay_icon_cache_max" : @(self.overlayIconCacheMax > 0 ? self.overlayIconCacheMax : 128),
+            @"recent_apps_enabled" : @(self.overlayRecentAppsEnabled),
+            @"recent_apps_max" : @(self.overlayRecentAppsMax > 0 ? self.overlayRecentAppsMax : 7),
             @"overlay_screen_mode" : [[self class] stringForOverlayScreenMode:self.overlayScreenMode],
             @"overlay_screen_id" : @(self.overlayScreenID),
             @"menubar_icon" : @YES,
@@ -870,6 +923,38 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
     [self scheduleSave];
 }
 
+- (void)updateCycleWindowsHotkeyEnabled:(BOOL)enabled
+                                keyCode:(NSInteger)keyCode
+                                 option:(BOOL)option
+                                command:(BOOL)command
+                                control:(BOOL)control
+                                  shift:(BOOL)shift {
+    if (keyCode < 0) {
+        keyCode = kVK_ANSI_6;
+    }
+    if (!option && !command && !control && !shift) {
+        command = YES;
+        option = YES;
+        shift = YES;
+    }
+    if (self.cycleWindowsHotkeyEnabled == enabled &&
+        self.cycleWindowsHotkeyKeyCode == keyCode &&
+        self.cycleWindowsHotkeyOption == option &&
+        self.cycleWindowsHotkeyCommand == command &&
+        self.cycleWindowsHotkeyControl == control &&
+        self.cycleWindowsHotkeyShift == shift) {
+        return;
+    }
+    self.cycleWindowsHotkeyEnabled = enabled;
+    self.cycleWindowsHotkeyKeyCode = keyCode;
+    self.cycleWindowsHotkeyOption = option;
+    self.cycleWindowsHotkeyCommand = command;
+    self.cycleWindowsHotkeyControl = control;
+    self.cycleWindowsHotkeyShift = shift;
+    [self notifyChanged];
+    [self scheduleSave];
+}
+
 - (void)updateLanguage:(MLLanguage)language {
     if (self.language == language) {
         return;
@@ -967,6 +1052,26 @@ NSNotificationName const MLConfigStoreScanRootsDidChangeNotification =
         return;
     }
     self.overlayIconCacheMax = maxEntries;
+    [self notifyChanged];
+    [self scheduleSave];
+}
+
+- (void)updateOverlayRecentAppsEnabled:(BOOL)enabled {
+    if (self.overlayRecentAppsEnabled == enabled) {
+        return;
+    }
+    self.overlayRecentAppsEnabled = enabled;
+    [self notifyChanged];
+    [self scheduleSave];
+}
+
+- (void)updateOverlayRecentAppsMax:(NSUInteger)maxCount {
+    if (maxCount < 5) maxCount = 5;
+    if (maxCount > 10) maxCount = 10;
+    if (self.overlayRecentAppsMax == maxCount) {
+        return;
+    }
+    self.overlayRecentAppsMax = maxCount;
     [self notifyChanged];
     [self scheduleSave];
 }
