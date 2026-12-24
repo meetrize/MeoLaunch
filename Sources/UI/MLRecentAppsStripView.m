@@ -4,7 +4,7 @@
 #import "MLStrings.h"
 
 static const CGFloat kRecentIconSize = 52.0;
-static const CGFloat kRecentMinGap = 12.0;
+static const CGFloat kRecentIconGap = 18.0;
 static const CGFloat kRecentLabelH = 14.0;
 static const CGFloat kRecentTopPad = 6.0;
 static const CGFloat kRecentBottomPad = 8.0;
@@ -29,8 +29,8 @@ static const NSUInteger kRecentMaxCapacity = 40;
     if (usable < kRecentIconSize) {
         return 1;
     }
-    /* n * icon + (n-1) * minGap <= usable  →  n <= (usable + minGap) / (icon + minGap) */
-    NSInteger n = (NSInteger)floor((usable + kRecentMinGap) / (kRecentIconSize + kRecentMinGap));
+    /* n * icon + (n-1) * gap <= usable */
+    NSInteger n = (NSInteger)floor((usable + kRecentIconGap) / (kRecentIconSize + kRecentIconGap));
     if (n < 1) {
         n = 1;
     }
@@ -69,29 +69,24 @@ static const NSUInteger kRecentMaxCapacity = 40;
     [self setNeedsDisplay:YES];
 }
 
-/**
- * Spread icons across the full usable width (side pads).
- * One icon stays centered; 2+ use equal gaps so the row fills the strip.
- */
+/** Compact content width for the current icon count (not full strip width). */
+- (NSRect)contentBandInBounds:(NSRect)bounds {
+    NSUInteger count = self.paths.count;
+    if (count == 0) {
+        return NSZeroRect;
+    }
+    CGFloat contentW = (CGFloat)count * kRecentIconSize +
+                       (CGFloat)MAX((NSInteger)count - 1, 0) * kRecentIconGap;
+    CGFloat x = MAX(kRecentSidePad, (NSWidth(bounds) - contentW) * 0.5);
+    return NSMakeRect(x, 0, contentW, NSHeight(bounds));
+}
+
 - (NSRect)iconRectAtIndex:(NSInteger)index {
     if (index < 0 || (NSUInteger)index >= self.paths.count) {
         return NSZeroRect;
     }
-    NSUInteger count = self.paths.count;
-    CGFloat usable = NSWidth(self.bounds) - kRecentSidePad * 2.0;
-    if (usable < kRecentIconSize) {
-        usable = kRecentIconSize;
-    }
-    CGFloat x;
-    if (count <= 1) {
-        x = kRecentSidePad + (usable - kRecentIconSize) * 0.5;
-    } else {
-        CGFloat gap = (usable - (CGFloat)count * kRecentIconSize) / (CGFloat)(count - 1);
-        if (gap < kRecentMinGap) {
-            gap = kRecentMinGap;
-        }
-        x = kRecentSidePad + (CGFloat)index * (kRecentIconSize + gap);
-    }
+    NSRect band = [self contentBandInBounds:self.bounds];
+    CGFloat x = NSMinX(band) + (CGFloat)index * (kRecentIconSize + kRecentIconGap);
     return NSMakeRect(x, kRecentTopPad, kRecentIconSize, kRecentIconSize);
 }
 
@@ -137,11 +132,12 @@ static const NSUInteger kRecentMaxCapacity = 40;
     }
 
     NSRect bounds = self.bounds;
+    NSRect band = [self contentBandInBounds:bounds];
 
-    /* Soft pill spanning the rail — full-width feel without hard edges. */
-    NSRect pill = NSMakeRect(kRecentSidePad - 10.0,
+    /* Soft pill only as wide as the current icons (grows with count). */
+    NSRect pill = NSMakeRect(NSMinX(band) - 12.0,
                              2.0,
-                             NSWidth(bounds) - (kRecentSidePad - 10.0) * 2.0,
+                             NSWidth(band) + 24.0,
                              NSHeight(bounds) - 4.0);
     if (NSWidth(pill) > 0 && NSHeight(pill) > 0) {
         NSBezierPath *pillPath = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:14.0 yRadius:14.0];
@@ -155,14 +151,7 @@ static const NSUInteger kRecentMaxCapacity = 40;
     };
 
     NSUInteger count = self.paths.count;
-    CGFloat nameMaxW = kRecentIconSize + kRecentMinGap;
-    if (count >= 2) {
-        CGFloat usable = NSWidth(bounds) - kRecentSidePad * 2.0;
-        CGFloat gap = (usable - (CGFloat)count * kRecentIconSize) / (CGFloat)(count - 1);
-        if (gap > kRecentMinGap) {
-            nameMaxW = kRecentIconSize + gap - 4.0;
-        }
-    }
+    CGFloat nameMaxW = kRecentIconSize + kRecentIconGap - 4.0;
 
     for (NSUInteger i = 0; i < count; i++) {
         NSString *path = self.paths[i];
