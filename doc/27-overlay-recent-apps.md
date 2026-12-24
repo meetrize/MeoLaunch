@@ -10,7 +10,7 @@
 |----|------|
 | 位置 | 搜索框下方、主网格上方 |
 | 数据 | 仅从 Overlay 启动写入；`~/Library/Application Support/meoLaunch/recent_apps.json` |
-| 数量 | 默认 7（5–10，设置可调） |
+| 数量 | 按 Overlay 屏宽自动铺满一行（上限 40）；图标均匀分布 |
 | 隐藏 | 搜索中 / 文件夹内 / 关闭开关 / 列表为空 |
 | 交互 | 单击启动；右键复用 Overlay 菜单；不参与拖拽排版 |
 | 设置 | Overlay 页：显示开关、数量、清除 |

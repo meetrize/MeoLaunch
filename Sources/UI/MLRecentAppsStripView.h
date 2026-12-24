@@ -27,6 +27,8 @@
 
 /** Preferred height when visible (icons + labels + padding). */
 + (CGFloat)preferredHeight;
+/** How many icons fit in one row for the given strip width. */
++ (NSUInteger)maxCountForWidth:(CGFloat)width;
 
 - (void)reloadData;
 /** Icon frame in strip coordinates, or NSZeroRect. */

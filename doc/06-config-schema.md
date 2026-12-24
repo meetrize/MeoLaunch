@@ -117,7 +117,7 @@
 | `ui.lsuielement` | bool | 不进 Dock（改后需重启生效） |
 | `ui.overlay_icon_cache_max` | int | Overlay 图标 LRU 上限（32–256，默认 128） |
 | `ui.recent_apps_enabled` | bool | Overlay 搜索框下「最近打开」条（默认 true）；关则不展示且不记录 |
-| `ui.recent_apps_max` | int | 最近条最多图标数（5–10，默认 7）；数据在 `recent_apps.json` |
+| `ui.recent_apps_max` | int | 兼容保留；实际数量按屏宽自动铺满一行（上限 40）；数据在 `recent_apps.json` |
 | `taskbar.enabled` | bool | 是否显示任务栏（默认 true） |
 | `taskbar.hide_system_dock` | bool | 隐藏系统程序坞并抑制边缘唤出（默认 false；⌥⌘D 仍可临时显示） |
 | `taskbar.audio_indicator` | bool | 任务芯片声音指示（默认 true） |

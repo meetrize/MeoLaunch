@@ -140,8 +140,8 @@ NSNotificationName const MLRecentAppsDidChangeNotification = @"MLRecentAppsDidCh
     if (maxCount < 1) {
         maxCount = 1;
     }
-    if (maxCount > 20) {
-        maxCount = 20;
+    if (maxCount > 40) {
+        maxCount = 40;
     }
 
     NSUInteger existing = [self.ordered indexOfObject:std];
@@ -211,8 +211,8 @@ NSNotificationName const MLRecentAppsDidChangeNotification = @"MLRecentAppsDidCh
     if (maxCount < 1) {
         maxCount = 1;
     }
-    if (maxCount > 20) {
-        maxCount = 20;
+    if (maxCount > 40) {
+        maxCount = 40;
     }
     if (self.ordered.count <= maxCount) {
         return NO;

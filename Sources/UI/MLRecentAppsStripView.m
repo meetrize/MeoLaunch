@@ -4,11 +4,13 @@
 #import "MLStrings.h"
 
 static const CGFloat kRecentIconSize = 52.0;
-static const CGFloat kRecentIconGap = 18.0;
+static const CGFloat kRecentMinGap = 12.0;
 static const CGFloat kRecentLabelH = 14.0;
 static const CGFloat kRecentTopPad = 6.0;
 static const CGFloat kRecentBottomPad = 8.0;
-static const CGFloat kRecentSidePad = 24.0;
+static const CGFloat kRecentSidePad = 28.0;
+/** Hard ceiling so ultra-wide screens don't grow unbounded. */
+static const NSUInteger kRecentMaxCapacity = 40;
 
 @interface MLRecentAppsStripView ()
 @property (nonatomic, assign) NSInteger hoverIndex;
@@ -20,6 +22,22 @@ static const CGFloat kRecentSidePad = 24.0;
 
 + (CGFloat)preferredHeight {
     return kRecentTopPad + kRecentIconSize + 4.0 + kRecentLabelH + kRecentBottomPad;
+}
+
++ (NSUInteger)maxCountForWidth:(CGFloat)width {
+    CGFloat usable = width - kRecentSidePad * 2.0;
+    if (usable < kRecentIconSize) {
+        return 1;
+    }
+    /* n * icon + (n-1) * minGap <= usable  →  n <= (usable + minGap) / (icon + minGap) */
+    NSInteger n = (NSInteger)floor((usable + kRecentMinGap) / (kRecentIconSize + kRecentMinGap));
+    if (n < 1) {
+        n = 1;
+    }
+    if ((NSUInteger)n > kRecentMaxCapacity) {
+        n = (NSInteger)kRecentMaxCapacity;
+    }
+    return (NSUInteger)n;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -46,19 +64,34 @@ static const CGFloat kRecentSidePad = 24.0;
     [self setNeedsDisplay:YES];
 }
 
-- (NSRect)contentBandInBounds:(NSRect)bounds {
-    CGFloat contentW = (CGFloat)self.paths.count * kRecentIconSize +
-                       (CGFloat)MAX((NSInteger)self.paths.count - 1, 0) * kRecentIconGap;
-    CGFloat x = MAX(kRecentSidePad, (NSWidth(bounds) - contentW) * 0.5);
-    return NSMakeRect(x, 0, contentW, NSHeight(bounds));
+- (void)setFrameSize:(NSSize)newSize {
+    [super setFrameSize:newSize];
+    [self setNeedsDisplay:YES];
 }
 
+/**
+ * Spread icons across the full usable width (side pads).
+ * One icon stays centered; 2+ use equal gaps so the row fills the strip.
+ */
 - (NSRect)iconRectAtIndex:(NSInteger)index {
     if (index < 0 || (NSUInteger)index >= self.paths.count) {
         return NSZeroRect;
     }
-    NSRect band = [self contentBandInBounds:self.bounds];
-    CGFloat x = NSMinX(band) + (CGFloat)index * (kRecentIconSize + kRecentIconGap);
+    NSUInteger count = self.paths.count;
+    CGFloat usable = NSWidth(self.bounds) - kRecentSidePad * 2.0;
+    if (usable < kRecentIconSize) {
+        usable = kRecentIconSize;
+    }
+    CGFloat x;
+    if (count <= 1) {
+        x = kRecentSidePad + (usable - kRecentIconSize) * 0.5;
+    } else {
+        CGFloat gap = (usable - (CGFloat)count * kRecentIconSize) / (CGFloat)(count - 1);
+        if (gap < kRecentMinGap) {
+            gap = kRecentMinGap;
+        }
+        x = kRecentSidePad + (CGFloat)index * (kRecentIconSize + gap);
+    }
     return NSMakeRect(x, kRecentTopPad, kRecentIconSize, kRecentIconSize);
 }
 
@@ -104,23 +137,34 @@ static const CGFloat kRecentSidePad = 24.0;
     }
 
     NSRect bounds = self.bounds;
-    NSRect band = [self contentBandInBounds:bounds];
 
-    /* Soft pill behind centered icons — distinguishes from fixed grid. */
-    NSRect pill = NSMakeRect(NSMinX(band) - 12.0,
+    /* Soft pill spanning the rail — full-width feel without hard edges. */
+    NSRect pill = NSMakeRect(kRecentSidePad - 10.0,
                              2.0,
-                             NSWidth(band) + 24.0,
+                             NSWidth(bounds) - (kRecentSidePad - 10.0) * 2.0,
                              NSHeight(bounds) - 4.0);
-    NSBezierPath *pillPath = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:14.0 yRadius:14.0];
-    [[NSColor colorWithCalibratedWhite:1.0 alpha:0.08] setFill];
-    [pillPath fill];
+    if (NSWidth(pill) > 0 && NSHeight(pill) > 0) {
+        NSBezierPath *pillPath = [NSBezierPath bezierPathWithRoundedRect:pill xRadius:14.0 yRadius:14.0];
+        [[NSColor colorWithCalibratedWhite:1.0 alpha:0.08] setFill];
+        [pillPath fill];
+    }
 
     NSDictionary *nameAttrs = @{
         NSFontAttributeName : [NSFont systemFontOfSize:10 weight:NSFontWeightRegular],
         NSForegroundColorAttributeName : [NSColor colorWithCalibratedWhite:1.0 alpha:0.78],
     };
 
-    for (NSUInteger i = 0; i < self.paths.count; i++) {
+    NSUInteger count = self.paths.count;
+    CGFloat nameMaxW = kRecentIconSize + kRecentMinGap;
+    if (count >= 2) {
+        CGFloat usable = NSWidth(bounds) - kRecentSidePad * 2.0;
+        CGFloat gap = (usable - (CGFloat)count * kRecentIconSize) / (CGFloat)(count - 1);
+        if (gap > kRecentMinGap) {
+            nameMaxW = kRecentIconSize + gap - 4.0;
+        }
+    }
+
+    for (NSUInteger i = 0; i < count; i++) {
         NSString *path = self.paths[i];
         NSRect iconRect = [self iconRectAtIndex:(NSInteger)i];
         BOOL hover = ((NSInteger)i == self.hoverIndex);
@@ -132,7 +176,6 @@ static const CGFloat kRecentSidePad = 24.0;
             [g fill];
         }
 
-        /* Cache-only in drawRect — prefetch is kicked by OverlayController (same as grid). */
         NSImage *icon = [self.iconCache cachedIconForPath:path];
         if (!icon) {
             __weak typeof(self) weakSelf = self;
@@ -153,13 +196,12 @@ static const CGFloat kRecentSidePad = 24.0;
 
         NSString *name = [self displayNameForPath:path];
         NSSize textSize = [name sizeWithAttributes:nameAttrs];
-        CGFloat maxW = kRecentIconSize + kRecentIconGap - 4.0;
         NSString *drawName = name;
-        if (textSize.width > maxW) {
+        if (textSize.width > nameMaxW) {
             while (drawName.length > 1) {
                 drawName = [drawName substringToIndex:drawName.length - 1];
                 NSString *trial = [drawName stringByAppendingString:@"…"];
-                if ([trial sizeWithAttributes:nameAttrs].width <= maxW) {
+                if ([trial sizeWithAttributes:nameAttrs].width <= nameMaxW) {
                     drawName = trial;
                     textSize = [drawName sizeWithAttributes:nameAttrs];
                     break;
@@ -207,7 +249,6 @@ static const CGFloat kRecentSidePad = 24.0;
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     NSInteger idx = [self indexAtPoint:p];
     if (idx < 0 || (NSUInteger)idx >= self.paths.count) {
-        /* Empty band / side margins — same as grid background dismiss. */
         [self.delegate recentAppsStripDidClickBackground:self];
         return;
     }

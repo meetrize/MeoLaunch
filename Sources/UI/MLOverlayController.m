@@ -300,8 +300,8 @@ static void MLLogMemory(NSString *tag, NSUInteger iconCount) {
 
 - (void)configDidChange:(NSNotification *)note {
     (void)note;
-    if (self.recentAppsStore && self.config.overlayRecentAppsMax > 0) {
-        [self.recentAppsStore trimToMaxCount:self.config.overlayRecentAppsMax];
+    if (self.recentAppsStore) {
+        [self.recentAppsStore trimToMaxCount:[self recentAppsCapacity]];
     }
     if (!self.visible) {
         return;
@@ -2214,6 +2214,19 @@ doCommandBySelector:(SEL)commandSelector {
     return self.recentAppsStore.paths.count > 0;
 }
 
+- (NSUInteger)recentAppsCapacity {
+    CGFloat width = 0;
+    if (self.recentStrip && NSWidth(self.recentStrip.bounds) > 1.0) {
+        width = NSWidth(self.recentStrip.bounds);
+    } else if (self.window) {
+        width = NSWidth(self.window.contentView.bounds);
+    } else {
+        NSScreen *screen = [self preferredScreen];
+        width = screen ? NSWidth(screen.frame) : 1280.0;
+    }
+    return [MLRecentAppsStripView maxCountForWidth:width];
+}
+
 - (void)refreshRecentStrip {
     if (!self.recentStrip) {
         [self layoutChrome];
@@ -2223,7 +2236,9 @@ doCommandBySelector:(SEL)commandSelector {
     if (self.visible) {
         [self.recentAppsStore pruneMissingApps];
     }
-    NSUInteger maxCount = self.config.overlayRecentAppsMax > 0 ? self.config.overlayRecentAppsMax : 7;
+    /* First layout so capacity matches the live strip width. */
+    [self layoutChrome];
+    NSUInteger maxCount = [self recentAppsCapacity];
     [self.recentAppsStore trimToMaxCount:maxCount];
     NSArray<NSString *> *all = self.recentAppsStore.paths ?: @[];
     if (all.count > maxCount) {
@@ -2248,8 +2263,7 @@ doCommandBySelector:(SEL)commandSelector {
     if (!self.config.overlayRecentAppsEnabled || !self.recentAppsStore || path.length == 0) {
         return;
     }
-    NSUInteger maxCount = self.config.overlayRecentAppsMax > 0 ? self.config.overlayRecentAppsMax : 7;
-    [self.recentAppsStore recordPath:path maxCount:maxCount];
+    [self.recentAppsStore recordPath:path maxCount:[self recentAppsCapacity]];
 }
 
 - (void)fillIconMenuFlags:(MLOverlayIconMenuFlags *)flags forAppPath:(NSString *)path {

@@ -469,31 +469,22 @@ static const CGFloat kPrefsValueW = 48;
     self.recentAppsEnabled = [NSButton checkboxWithTitle:@""
                                                   target:self
                                                   action:@selector(prefsChanged:)];
-    self.recentAppsEnabled.frame = NSMakeRect(kPrefsPad, y, kPrefsContentW - kPrefsPad * 2, 24);
+    CGFloat recentCheckW = kPrefsContentW - kPrefsPad * 2 - 168;
+    self.recentAppsEnabled.frame = NSMakeRect(kPrefsPad, y, recentCheckW, 24);
     [c addSubview:self.recentAppsEnabled];
-    y += 28;
-
-    [self splitColumnsAtY:y height:28 left:&left right:&right];
-    self.recentAppsMaxLabel = [self makeLabel:@"" frame:NSZeroRect];
-    [c addSubview:self.recentAppsMaxLabel];
-    self.recentAppsMaxPopup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-    [self.recentAppsMaxPopup removeAllItems];
-    for (NSNumber *n in @[ @5, @6, @7, @8, @9, @10 ]) {
-        [self.recentAppsMaxPopup addItemWithTitle:n.stringValue];
-        self.recentAppsMaxPopup.lastItem.tag = n.integerValue;
-    }
-    self.recentAppsMaxPopup.target = self;
-    self.recentAppsMaxPopup.action = @selector(prefsChanged:);
-    [c addSubview:self.recentAppsMaxPopup];
-    [self placeLabel:self.recentAppsMaxLabel control:self.recentAppsMaxPopup inRect:left];
 
     self.clearRecentAppsBtn = [NSButton buttonWithTitle:@""
                                                  target:self
                                                  action:@selector(clearRecentApps:)];
     self.clearRecentAppsBtn.bezelStyle = NSBezelStyleRounded;
-    self.clearRecentAppsBtn.frame = NSMakeRect(NSMinX(right), y, 160, 26);
+    self.clearRecentAppsBtn.frame =
+        NSMakeRect(kPrefsPad + recentCheckW + 8, y - 1, 160, 26);
     [c addSubview:self.clearRecentAppsBtn];
     y += 36;
+
+    /* Count is auto from screen width (one full row); legacy popup kept nil. */
+    self.recentAppsMaxLabel = nil;
+    self.recentAppsMaxPopup = nil;
 
     self.scanTitle = [self makeSectionTitle:@"" atY:&y inView:c];
     self.scanHint = [self makeLabel:@"" frame:NSMakeRect(kPrefsPad, y, kPrefsContentW - kPrefsPad * 2, 28)];
@@ -841,7 +832,6 @@ static const CGFloat kPrefsValueW = 48;
     self.iconSizeLabel.stringValue = [MLStrings t:@"prefs.icon_size"];
     self.opacityLabel.stringValue = [MLStrings t:@"prefs.overlay_opacity"];
     self.recentAppsEnabled.title = [MLStrings t:@"prefs.recent_apps_enabled"];
-    self.recentAppsMaxLabel.stringValue = [MLStrings t:@"prefs.recent_apps_max"];
     self.clearRecentAppsBtn.title = [MLStrings t:@"prefs.recent_apps_clear"];
     self.overlayScreenLabel.stringValue = [MLStrings t:@"prefs.overlay_screen"];
     [self rebuildOverlayScreenPopupPreservingSelection:YES];
@@ -1014,7 +1004,6 @@ static const CGFloat kPrefsValueW = 48;
     self.iconCacheSlider.doubleValue = 128;
     self.iconCacheValueLabel.stringValue = @"128";
     self.recentAppsEnabled.state = NSControlStateValueOn;
-    [self.recentAppsMaxPopup selectItemWithTag:7];
     [self updateDependentControlsEnabled];
     self.suppressApply = NO;
     [self applyLive];
@@ -1042,9 +1031,6 @@ static const CGFloat kPrefsValueW = 48;
     self.cycleWindowsHotkeyRecorder.enabled = cycleOn;
 
     BOOL recentOn = (self.recentAppsEnabled.state == NSControlStateValueOn);
-    self.recentAppsMaxPopup.enabled = recentOn;
-    self.recentAppsMaxLabel.textColor =
-        recentOn ? [NSColor labelColor] : [NSColor disabledControlTextColor];
     self.clearRecentAppsBtn.enabled = recentOn && (self.recentStore != nil);
 
     BOOL locCornerOn = (self.chipLocatorHotCorner.state == NSControlStateValueOn);
@@ -1496,10 +1482,6 @@ static const CGFloat kPrefsValueW = 48;
         [NSString stringWithFormat:@"%.0f%%", self.opacitySlider.doubleValue];
     self.recentAppsEnabled.state =
         self.config.overlayRecentAppsEnabled ? NSControlStateValueOn : NSControlStateValueOff;
-    NSInteger recentMax = (NSInteger)self.config.overlayRecentAppsMax;
-    if (recentMax < 5) recentMax = 5;
-    if (recentMax > 10) recentMax = 10;
-    [self.recentAppsMaxPopup selectItemWithTag:recentMax];
     [self rebuildOverlayScreenPopupPreservingSelection:NO];
     self.launchAtLoginCheckbox.state =
         [MLLaunchAtLogin isEnabled] ? NSControlStateValueOn : NSControlStateValueOff;
@@ -1568,13 +1550,6 @@ static const CGFloat kPrefsValueW = 48;
     [self.config updateGridIconSize:[self iconSizeFromSlider]];
     [self.config updateOverlayOpacity:self.opacitySlider.doubleValue / 100.0];
     [self.config updateOverlayRecentAppsEnabled:(self.recentAppsEnabled.state == NSControlStateValueOn)];
-    NSInteger recentMax = self.recentAppsMaxPopup.selectedItem.tag;
-    if (recentMax < 5) recentMax = 5;
-    if (recentMax > 10) recentMax = 10;
-    [self.config updateOverlayRecentAppsMax:(NSUInteger)recentMax];
-    if (self.recentStore) {
-        [self.recentStore trimToMaxCount:(NSUInteger)recentMax];
-    }
 
     CGFloat size = self.sizeField.doubleValue;
     [self.config updateHotCornerEnabled:(self.hotCornerEnabled.state == NSControlStateValueOn)

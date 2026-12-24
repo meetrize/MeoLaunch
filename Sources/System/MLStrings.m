@@ -366,12 +366,8 @@ static NSDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *sTable;
             @"zh" : @"打开",
         },
         @"prefs.recent_apps_enabled" : @{
-            @"en" : @"Show recently opened apps under search",
-            @"zh" : @"在搜索框下方显示最近打开的应用",
-        },
-        @"prefs.recent_apps_max" : @{
-            @"en" : @"Recent count",
-            @"zh" : @"最近数量",
+            @"en" : @"Show recently opened apps (fills one row)",
+            @"zh" : @"显示最近打开的应用（自动铺满一行）",
         },
         @"prefs.recent_apps_clear" : @{
             @"en" : @"Clear recent",

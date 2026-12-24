@@ -114,9 +114,8 @@
     self.recentApps = [[MLRecentAppsStore alloc] init];
     [self.recentApps loadFromDisk];
     [self.recentApps pruneMissingApps];
-    [self.recentApps trimToMaxCount:self.config.overlayRecentAppsMax > 0
-                                        ? self.config.overlayRecentAppsMax
-                                        : 7];
+    /* Cap to ultra-wide one-row max; Overlay trims further to live screen width. */
+    [self.recentApps trimToMaxCount:40];
     self.overlay.recentAppsStore = self.recentApps;
     self.taskbarCornerIcons = [[MLTaskbarCornerIconStore alloc] init];
     [self.taskbarCornerIcons loadFromDisk];
